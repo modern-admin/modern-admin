@@ -1,5 +1,14 @@
 # @modern-admin/create
 
+## 0.15.1
+
+### Patch Changes
+
+- [#162](https://github.com/modern-admin/modern-admin/pull/162) [`cf49fc0`](https://github.com/modern-admin/modern-admin/commit/cf49fc059b9b72cfa25a0683e160ee2e1723ebcc) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Update runtime and peer dependencies, including Better Auth, NestJS, the AI SDK,
+  BullMQ, ioredis, Tiptap, and Vite. Align generated app and custom UI dependencies
+  with the framework. New scaffolded projects use PostgreSQL 19 and Redis 8.12 for
+  local development.
+
 ## 0.15.0
 
 ### Minor Changes
