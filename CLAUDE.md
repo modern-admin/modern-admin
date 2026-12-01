@@ -11,7 +11,7 @@ monorepo**: `packages/*` are the published `@modern-admin/*` packages,
 
 ```bash
 bun install                    # install all workspaces
-bun run docker:up              # Postgres 18 + Redis 8 (docker-compose.yml)
+bun run docker:up              # Postgres 19 + Redis 8 (docker-compose.yml)
 bun run docker:down
 
 bun run dev:api                # NestJS reference API   → http://localhost:3001

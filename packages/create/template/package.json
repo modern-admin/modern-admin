@@ -23,21 +23,21 @@
     "@modern-admin/nest": "^{{nest_version}}",
     "@modern-admin/system-prisma": "^{{system_prisma_version}}",
     "@modern-admin/web": "^{{web_version}}",
-    "@better-auth/api-key": "1.7.26",
-    "@nestjs/common": "12.5.1",
-    "@nestjs/core": "12.5.1",
-    "@nestjs/platform-express": "12.5.1",
+    "@better-auth/api-key": "1.7.29",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "@prisma/client-runtime-utils": "7.10.1",
     "@prisma/internals": "7.10.1",
-    "better-auth": "1.7.26",
-    "ioredis": "6.0.0",
+    "better-auth": "1.7.29",
+    "ioredis": "6.1.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"
   },
   "devDependencies": {
-    "@types/bun": "1.4.4",
+    "@types/bun": "1.4.5",
     "prisma": "7.10.1",
     "typescript": "7.0.2"
   }

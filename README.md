@@ -179,6 +179,12 @@ bun run e2e              # Playwright (PLAYWRIGHT_CHANNEL=chrome on Ubuntu 26.04
 Reference API listens on `http://localhost:3001` (`/health` for a smoke check).
 Reference web app on `http://localhost:3000` (override with `WEB_PORT`).
 
+If your local Compose volume already contains PostgreSQL 18 data, migrate the
+cluster before starting the PostgreSQL 19 image. You can dump the database while
+PostgreSQL 18 is running and restore it into PostgreSQL 19 on a new volume.
+Keep the old volume until you verify the restore.
+See the [PostgreSQL upgrade guide](https://www.postgresql.org/docs/19/upgrading.html).
+
 Scaffold a new project:
 
 ```bash
