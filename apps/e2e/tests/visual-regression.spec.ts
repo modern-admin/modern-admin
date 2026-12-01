@@ -15,7 +15,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
  * the host (enable host networking in Docker Desktop when using it):
  *
  *   docker build --platform linux/amd64 -t modern-admin-visual - <<'DOCKERFILE'
- *   FROM oven/bun:1.4.4 AS bun
+ *   FROM oven/bun:1.4.5 AS bun
  *   FROM mcr.microsoft.com/playwright:v1.65.1-noble
  *   COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
  *   DOCKERFILE

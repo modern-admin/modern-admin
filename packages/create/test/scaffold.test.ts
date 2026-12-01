@@ -81,6 +81,24 @@ describe('scaffold', () => {
     expect(out).toBe('{"name":"my-app"}')
   })
 
+  test('uses the scaffolded project name for PostgreSQL Compose settings', async () => {
+    const name = '123'
+    await scaffold({ name, templateDir: join(import.meta.dirname, '..', 'template'), targetDir })
+
+    const compose = Bun.YAML.parse(await readFile(join(targetDir, 'docker-compose.yml'), 'utf8'))
+    expect(compose).toMatchObject({
+      services: {
+        postgres: {
+          environment: {
+            POSTGRES_USER: name,
+            POSTGRES_PASSWORD: name,
+            POSTGRES_DB: name,
+          },
+        },
+      },
+    })
+  })
+
   test('substitutes tokens in filenames', async () => {
     await writeFile(join(templateDir, '{{name}}.config.ts'), 'export default {}')
     await scaffold({ name: 'demo', templateDir, targetDir })
