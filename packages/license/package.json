@@ -48,7 +48,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "jose": "6.2.19"
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "@modern-admin/tsconfig": "workspace:*",
