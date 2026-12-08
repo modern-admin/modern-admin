@@ -21,10 +21,10 @@ const UI_DEV_DEPENDENCIES: Record<string, string> = {
   '@types/bun': '1.4.5',
   '@types/react': '19.3.3',
   '@types/react-dom': '19.3.0',
-  '@vitejs/plugin-react': '6.3.0',
+  '@vitejs/plugin-react': '6.3.1',
   tailwindcss: '4.3.5',
   typescript: '7.0.2',
-  vite: '8.4.0',
+  vite: '8.4.2',
 }
 
 interface PackageJson extends Record<string, unknown> {

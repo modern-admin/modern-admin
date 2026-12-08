@@ -52,7 +52,7 @@
     "@modern-admin/core": "workspace:^",
     "busboy": "1.6.0",
     "dataloader": "2.2.3",
-    "graphql-ws": "6.4.3",
+    "graphql-ws": "6.5.0",
     "ws": "8.23.1"
   },
   "devDependencies": {
