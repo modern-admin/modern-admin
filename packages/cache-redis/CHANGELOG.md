@@ -1,5 +1,14 @@
 # @modern-admin/cache-redis
 
+## 0.15.2
+
+### Patch Changes
+
+- [#173](https://github.com/modern-admin/modern-admin/pull/173) [`7ac941c`](https://github.com/modern-admin/modern-admin/commit/7ac941c1a9ba53118dda148ac2d5beceabfe0005) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Refresh stable dependencies across the framework. This includes Better Auth,
+  the AI SDK, BullMQ, ioredis, GraphQL WebSocket support, Radix UI, Tiptap, and Vite.
+  Align generated projects and custom UI workspaces with the updated dependencies,
+  and use Redis 8.12.1 in the generated Compose configuration.
+
 ## 0.15.1
 
 ### Patch Changes

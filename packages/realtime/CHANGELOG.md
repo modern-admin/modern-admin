@@ -1,5 +1,12 @@
 # @modern-admin/realtime
 
+## 0.15.2
+
+### Patch Changes
+
+- Updated dependencies [[`7ac941c`](https://github.com/modern-admin/modern-admin/commit/7ac941c1a9ba53118dda148ac2d5beceabfe0005), [`950075c`](https://github.com/modern-admin/modern-admin/commit/950075c4d225fd43ced2693ba4d5f0b25791b260)]:
+  - @modern-admin/nest@0.15.2
+
 ## 0.15.1
 
 ### Patch Changes

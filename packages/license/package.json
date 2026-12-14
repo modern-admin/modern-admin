@@ -1,6 +1,6 @@
 {
   "name": "@modern-admin/license",
-  "version": "0.15.1",
+  "version": "0.15.2",
   "description": "Ed25519/JWS license-key verification helpers for Modern Admin commercial packages.",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/license#readme",
   "keywords": [
@@ -48,7 +48,7 @@
     "test": "bun test"
   },
   "dependencies": {
-    "jose": "6.2.19"
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "@modern-admin/tsconfig": "workspace:*",
