@@ -6,6 +6,7 @@
 //
 // Not suitable for production: nothing here survives a process restart.
 
+import { MemoryAnalyticsRollupStore } from '../analytics/rollup.js'
 import { uuidv7 } from '../utils/uuid.js'
 import { ConsoleLogger, type ILogger } from '../ports'
 
@@ -565,5 +566,6 @@ export function createMemorySystem(): ISystemStores & {
     historyStore: history,
     aiTaskStore: aiTask,
     cacheStore: cache,
+    analyticsRollupStore: new MemoryAnalyticsRollupStore(),
   }
 }

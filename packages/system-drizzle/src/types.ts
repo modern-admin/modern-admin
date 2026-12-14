@@ -16,6 +16,7 @@ import type { SystemTables } from './schema/pg.js'
  * much richer typed API; we only depend on the methods we actually call.
  */
 export type DrizzleLike = {
+  transaction?: <T>(fn: (tx: DrizzleLike) => Promise<T>) => Promise<T>
   insert: (table: any) => any
   select: (fields?: any) => any
   update: (table: any) => any

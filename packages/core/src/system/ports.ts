@@ -214,6 +214,7 @@ export interface ICacheStore {
  * (e.g. `actionLoggingPlugin({ store: system.logStore })`).
  */
 export interface ISystemStores {
+  analyticsRollupStore?: import('../analytics/rollup.js').IAnalyticsRollupStore
   logStore: IQueryableLogStore
   webhookStore: IWebhookStore
   configStore: IConfigStore

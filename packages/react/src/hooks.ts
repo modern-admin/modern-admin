@@ -15,6 +15,8 @@ import {
   type UseMutationResult,
   type UseQueryResult,
 } from '@tanstack/react-query'
+import { rollingRanges, type ChartDef } from '@modern-admin/core'
+import { resolveRange } from './use-dashboard-charts.js'
 import { useAdminClient } from './provider.js'
 import type {
   AdminConfig,
@@ -624,13 +626,26 @@ export const useFieldSuggestions = (
 
 export const useTimeSeries = (
   query: TimeSeriesQuery | null,
-): UseQueryResult<TimeSeriesResponse> => {
+  options?: Pick<ChartDef, 'timeRange' | 'refreshSeconds'>,
+): UseQueryResult<TimeSeriesResponse & { window?: { from: string; to: string } }> => {
   const client = useAdminClient()
+  // Cache by preset, not the clock. Each fetch (manual or automatic) resolves
+  // a fresh interval and returns it with the points so the axis stays in sync.
+  const key =
+    query && options
+      ? { ...query, from: undefined, to: undefined, timeRange: options.timeRange }
+      : query
   return useQuery({
-    queryKey: ['modern-admin', 'timeseries', query],
-    queryFn: () => client.timeseries(query!),
+    queryKey: ['modern-admin', 'timeseries', key],
+    queryFn: async () => {
+      if (!options) return client.timeseries(query!)
+      const window = resolveRange(options.timeRange)
+      return { ...(await client.timeseries({ ...query!, ...window })), window }
+    },
     enabled: query !== null && !!query.resource && !!query.dateField,
-    staleTime: 60_000,
+    refetchInterval: options?.refreshSeconds ? options.refreshSeconds * 1000 : false,
+    staleTime:
+      options && (options.refreshSeconds || options.timeRange.preset in rollingRanges) ? 0 : 60_000,
   })
 }
 

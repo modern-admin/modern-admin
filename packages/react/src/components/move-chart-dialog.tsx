@@ -1,4 +1,4 @@
-// Dialog for moving a chart to a different group and adjusting its order.
+// Dialog for moving a chart to a different group.
 // Opened from the chart widget's "…" dropdown menu.
 
 import * as React from 'react'
@@ -10,11 +10,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  InfoTooltip,
-  Input,
   Label,
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -26,9 +25,7 @@ export interface MoveChartDialogProps {
   groups: ChartGroup[]
   /** Current group id of the chart being moved. */
   initialGroupId?: string
-  /** Current order value of the chart being moved. */
-  initialOrder?: number
-  onSave(input: { groupId: string; order: number }): void
+  onSave(input: { groupId: string }): void
   onClose(): void
   /** Called when the user wants to create a group first (no groups exist). */
   onCreateGroup(): void
@@ -37,7 +34,6 @@ export interface MoveChartDialogProps {
 export function MoveChartDialog({
   groups,
   initialGroupId,
-  initialOrder,
   onSave,
   onClose,
   onCreateGroup,
@@ -49,11 +45,10 @@ export function MoveChartDialog({
   // Seed from the chart's current group, or the first group if unset.
   const defaultGroupId = initialGroupId ?? sorted[0]?.id ?? ''
   const [groupId, setGroupId] = React.useState(defaultGroupId)
-  const [order, setOrder] = React.useState<number>(initialOrder ?? 0)
 
   const handleSave = (): void => {
     if (!groupId) return
-    onSave({ groupId, order: Number.isFinite(order) ? Math.trunc(order) : 0 })
+    onSave({ groupId })
   }
 
   return (
@@ -86,42 +81,22 @@ export function MoveChartDialog({
             </Button>
           </div>
         ) : (
-          <div className="space-y-4 py-1">
-            <div className="space-y-1.5">
-              <Label htmlFor="move-group">{t('chart:moveGroup')}</Label>
-              <Select value={groupId} onValueChange={setGroupId}>
-                <SelectTrigger id="move-group" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
+          <div className="flex flex-col gap-1.5 py-1">
+            <Label htmlFor="move-group">{t('chart:moveGroup')}</Label>
+            <Select value={groupId} onValueChange={setGroupId}>
+              <SelectTrigger id="move-group" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
                   {sorted.map((g) => (
                     <SelectItem key={g.id} value={g.id}>
                       {g.name}
                     </SelectItem>
                   ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-1.5">
-                <Label htmlFor="move-order">{t('chart:order')}</Label>
-                <InfoTooltip content={t('chart:orderHint')} />
-              </div>
-              <Input
-                id="move-order"
-                type="number"
-                step={1}
-                value={order}
-                onChange={(e) =>
-                  setOrder(
-                    Number.isFinite(Number(e.target.value))
-                      ? Math.trunc(Number(e.target.value))
-                      : 0,
-                  )
-                }
-              />
-            </div>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
           </div>
         )}
 

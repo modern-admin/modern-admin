@@ -58,6 +58,7 @@ const cacheProvider = process.env.REDIS_URL
       // the first login.
       rolesResourceId: 'roles',
       configStore: system.configStore,
+      analyticsRollupStore: system.analyticsRollupStore,
       historyStore: system.historyStore,
       logStore: system.logStore,
       webhookStore: system.webhookStore,

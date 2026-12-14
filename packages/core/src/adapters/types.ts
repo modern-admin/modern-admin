@@ -1,6 +1,7 @@
 // Common adapter-layer types shared by BaseDatabase / BaseResource /
 // BaseProperty / BaseRecord and built-in actions.
 
+import type { AggregationOpName, AggregationStep } from '../dashboard/store.js'
 import type { PropertyErrors, RecordError } from '../errors'
 
 /**
@@ -87,34 +88,33 @@ export interface AggregationResult {
  * Time bucket granularity. `'all'` collapses the whole range into a single
  * bucket — used for KPI tiles where we just want a scalar.
  */
-export type TimeSeriesStep = 'day' | 'week' | 'month' | 'year' | 'all'
+export type TimeSeriesStep = AggregationStep
 
 export interface TimeSeriesQuery {
   /** Property path of the date/datetime column used for X-axis bucketing. */
   dateField: string
   step: TimeSeriesStep
-  metric: AggregationOp
-  /** Required for non-count metrics (sum/avg/min/max). */
+  metric: AggregationOpName
+  /** Required for every metric except count. */
   field?: string
   from: Date
   to: Date
   /**
    * Optional secondary breakdown — produces one series per distinct value.
-   * Adapters truncate to `topN` series + an "other" bucket.
+   * Adapters return the top N series. Only count, sum, avg, min and max
+   * combine the remaining groups into an "other" bucket.
    */
   groupBy?: string
   /** Default 10. Larger values may impact response size. */
   topN?: number
   /**
-   * When set, includes equal-length previous window aggregates. Only
-   * meaningful for `step: 'all'` (KPI delta). Adapters return them as
-   * a separate `previous` field.
+   * Include the equal-length preceding window in `previous` for charts and KPIs.
    */
   comparePrevious?: boolean
 }
 
 export interface TimeSeriesPoint {
-  /** ISO date string, `YYYY-MM-DD`. For `step: 'all'` this is the from-date. */
+  /** UTC ISO instant for sub-day steps, otherwise `YYYY-MM-DD`. For `step: 'all'` this is the from-date. */
   date: string
   value: number
 }
@@ -137,12 +137,10 @@ export interface TimeSeriesResult {
   sql?: string
   /**
    * `true` when the adapter could not aggregate the full window and the
-   * returned series reflect only a capped subset of matching rows. Adapters
-   * that push the aggregation into SQL (Drizzle) never set this; adapters
-   * that bucket in application memory (Prisma) set it when the row cap is
-   * hit so the UI can flag the chart as partial.
+   * returned series reflect only a capped subset of matching rows.
    */
   truncated?: boolean
+  rollup?: { cached: number; computed: number; refreshedAt?: string }
 }
 
 /**

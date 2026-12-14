@@ -26,6 +26,7 @@ export interface DmmfField {
   name: string
   /** Physical column name when the field carries `@map`. */
   dbName?: string | null
+  nativeType?: readonly [string, readonly string[]] | null
   kind: 'scalar' | 'object' | 'enum' | 'unsupported'
   type: string
   isList: boolean
@@ -40,6 +41,7 @@ export interface DmmfField {
 }
 
 export interface DmmfModel {
+  schema?: string | null
   name: string
   dbName?: string | null
   fields: readonly DmmfField[]
@@ -70,17 +72,16 @@ export interface PrismaResourceConfig {
   /** Override the delegate key — defaults to `lowercaseFirst(model.name)`. */
   clientKey?: string
   /**
-   * Database dialect. Defaults to `'pg'`. Drives the display SQL returned
-   * with time-series results, and gates Prisma's `mode: 'insensitive'` —
+   * Database dialect. Defaults to `'pg'`. Drives time-series SQL
+   * and gates Prisma's `mode: 'insensitive'` —
    * which only PostgreSQL and MongoDB accept, so on `'mysql'` / `'sqlite'`
    * string filters fall back to the database's own collation.
    */
   dialect?: PrismaDialect
   /**
-   * Maximum number of rows `aggregateTimeSeries` pulls into memory before it
-   * buckets them (Prisma cannot `DATE_TRUNC` via the typed client, so
-   * bucketing happens application-side). When the window contains more rows
-   * the result is flagged `truncated`. Defaults to 100_000.
+   * Upper bound on the fallback page size when a query requires the model
+   * delegate. Large windows are read to completion across multiple pages.
+   * Database-side aggregation has no source row limit.
    */
   timeSeriesRowCap?: number
 }
@@ -92,7 +93,7 @@ export interface PrismaDatabaseConfig {
   dmmf: DmmfDocument
   /**
    * Database dialect, propagated to every resource this database creates.
-   * Drives the display SQL for time-series results and whether string
+   * Drives time-series SQL and whether string
    * filters may request Prisma's PostgreSQL-only `mode: 'insensitive'`.
    * Defaults to `'pg'` when omitted.
    */

@@ -161,6 +161,7 @@ const apiKeyService = buildApiKeyService(authProvider)
       realtime: realtimeBus,
       plugins: [historyPlugin({ store: system.historyStore })],
       configStore: system.configStore,
+      analyticsRollupStore: system.analyticsRollupStore,
       aiTaskStore: system.aiTaskStore,
       historyStore: system.historyStore,
       logStore: system.logStore,

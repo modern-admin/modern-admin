@@ -1,3 +1,4 @@
+import { analyticsOptionsZ } from '../analytics/rollup.js'
 import { BaseProperty, type BaseResource } from '../adapters'
 import type { PropertyType } from '../adapters/types.js'
 import { BUILT_IN_ACTIONS, type Action, type ActionContext, type ActionResponse } from '../actions'
@@ -67,6 +68,7 @@ export class ResourceDecorator {
     public readonly resource: BaseResource,
     public readonly options: ResourceOptions = {},
   ) {
+    if (options.analytics) analyticsOptionsZ.parse(options.analytics)
     this.id = options.id ?? resource.id()
     this.name = options.name ?? humanize(this.id)
     this.navigation = normalizeNavigation(options.navigation)

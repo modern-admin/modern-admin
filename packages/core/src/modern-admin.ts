@@ -1,3 +1,5 @@
+import { AnalyticsService } from './analytics/service.js'
+import type { IAnalyticsRollupStore } from './analytics/rollup.js'
 import { type BaseResource, type ParamsType, type RecordJSON } from './adapters'
 import {
   BUILT_IN_ACTIONS,
@@ -68,6 +70,9 @@ export interface ModernAdminOptions {
   }
   auth?: IAuthProvider
   cache?: ICacheProvider
+  analyticsRollupStore?: IAnalyticsRollupStore
+  /** Tenant principals the background worker may precompute for scoped resources. */
+  analyticsPrincipals?: (resource: string) => CurrentAdmin[] | Promise<CurrentAdmin[]>
   /** Framework logger. Defaults to a console-backed implementation. */
   logger?: ILogger
   /** Failure-isolation, jitter, and retry tuning for the shared cache facade. */
@@ -194,6 +199,7 @@ export interface ModernAdminJSON {
  */
 export class ModernAdmin {
   public readonly resources: BaseResource[]
+  public readonly analytics: AnalyticsService
   public readonly auth: IAuthProvider
   /** Low-level provider escape hatch for adapter integrations. Framework and
    * application reads/invalidation should use `cacheRuntime` so fencing,
@@ -228,6 +234,7 @@ export class ModernAdmin {
     // `ResourcesFactory.buildResources` below.
     setActiveFeatureFlags(options.featureFlags ?? [])
     this.rootPath = options.rootPath ?? '/admin'
+    this.analytics = new AnalyticsService(this)
     this.auth = options.auth ?? new AnonymousAuthProvider()
     this.logger = options.logger ?? new ConsoleLogger()
     // Providers with pub/sub support (RedisCacheProvider with a subscriber
@@ -339,7 +346,12 @@ export class ModernAdmin {
    * custom action handlers and out-of-band writers (queues, scripts using
    * the ORM directly) can call it manually.
    */
-  async invalidateResourceCaches(resourceId: string, recordIds: string[] = []): Promise<void> {
+  async invalidateResourceCaches(
+    resourceId: string,
+    recordIds: string[] = [],
+    changed?: ParamsType[],
+  ): Promise<void> {
+    await this.analytics.mutation(resourceId, changed)
     const tags = new Set<string>([listTag(resourceId)])
     if (recordIds.length > 0) {
       for (const id of recordIds) tags.add(recordTag(resourceId, id))
@@ -573,6 +585,12 @@ export class ModernAdmin {
 
     await this.assertActionAccess(decorator, actionDecorator, context)
 
+    const previous =
+      decorator.options.analytics?.rollups && request.method !== 'get'
+        ? (context.record ? [context.record] : (context.records ?? [])).map((record) => ({
+            ...record.params,
+          }))
+        : undefined
     const action = actionDecorator.merged as unknown as Action<R>
     let req = request
     if (action.before) {
@@ -581,12 +599,27 @@ export class ModernAdmin {
         req = await fn(req, context)
       }
     }
-    let response = await action.handler(req, context)
-    if (action.after) {
-      const hooks = Array.isArray(action.after) ? action.after : [action.after]
-      for (const fn of hooks as After<R>[]) {
-        response = await fn(response, req, context)
+    let response: R
+    try {
+      response = await action.handler(req, context)
+      if (action.after) {
+        const hooks = Array.isArray(action.after) ? action.after : [action.after]
+        for (const fn of hooks as After<R>[]) {
+          response = await fn(response, req, context)
+        }
       }
+    } catch (error) {
+      // The write may already have committed before a hook threw. A record
+      // snapshot cannot safely narrow the affected window in this case.
+      if (
+        (request.method !== 'get' &&
+          ['new', 'edit', 'delete', 'bulkDelete'].includes(actionDecorator.name())) ||
+        action.invalidates === true
+      )
+        await this.analytics.mutation(decorator.id)
+      if (Array.isArray(action.invalidates))
+        for (const id of action.invalidates) await this.analytics.mutation(id)
+      throw error
     }
     await this.invalidateMutationCaches(
       actionDecorator.name(),
@@ -594,6 +627,7 @@ export class ModernAdmin {
       response,
       request,
       context,
+      previous,
     )
     // Annotate before redacting: visibility predicates are the app's own
     // logic and routinely key on columns the viewer may not be allowed to
@@ -624,6 +658,7 @@ export class ModernAdmin {
     response: ActionResponse,
     request: ActionRequest,
     context: ActionContext,
+    previous?: ParamsType[],
   ): Promise<void> {
     const resourceId = context.resource.decorate().id
     const isBuiltInMutation =
@@ -647,10 +682,19 @@ export class ModernAdmin {
     if (isBuiltInMutation || invalidates === true) targets.add(resourceId)
     if (Array.isArray(invalidates)) for (const id of invalidates) targets.add(id)
 
+    let changed: ParamsType[] | undefined
+    if (previous && isBuiltInMutation) {
+      const params = (response as { record?: RecordJSON }).record?.params
+      if (actionName === 'new' && params) changed = [params]
+      if (actionName === 'edit' && params && previous.length) changed = [...previous, params]
+      if (actionName === 'delete' && previous.length) changed = previous
+      if (actionName === 'bulkDelete' && previous.length === recordIds.size) changed = previous
+    }
     for (const target of targets) {
       await this.invalidateResourceCaches(
         target,
         target === resourceId ? Array.from(recordIds) : [],
+        target === resourceId ? changed : undefined,
       )
     }
     if (this.options.rolesResourceId && targets.has(this.options.rolesResourceId)) {

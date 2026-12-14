@@ -28,6 +28,12 @@ weaknesses:
   pre-built models for action logs, history, webhooks, AI tasks, config, cache**
 - No background work → **`@modern-admin/queue` (BullMQ + cron + distributed locks)**
 
+## Dashboard analytics
+
+Enable `analytics: { rollups: true }` on a resource to reuse completed hours
+and days. The [rollup guide](docs/analytics-rollups.md) covers persistence,
+precomputation, tenant isolation and external writes.
+
 ## Stack
 
 | Layer        | Choice                                            |

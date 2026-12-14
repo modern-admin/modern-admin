@@ -27,9 +27,14 @@ export class PrismaDatabase extends BaseDatabase {
   override resources(): PrismaResource[] {
     const { client, dmmf, dialect } = this.config
     const enums = dmmf.datamodel.enums ?? []
-    return dmmf.datamodel.models.map((model) => {
-      const cfg: PrismaResourceConfig = { model, client, enums, dialect: dialect ?? 'pg' }
-      return new PrismaResource(cfg)
-    })
+    return dmmf.datamodel.models
+      .filter(
+        (model) =>
+          !['ma_analytics_rollup', 'ma_analytics_state'].includes(model.dbName ?? model.name),
+      )
+      .map((model) => {
+        const cfg: PrismaResourceConfig = { model, client, enums, dialect: dialect ?? 'pg' }
+        return new PrismaResource(cfg)
+      })
   }
 }

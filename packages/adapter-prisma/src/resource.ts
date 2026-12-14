@@ -4,12 +4,17 @@ import {
   BaseResource,
   buildDisplaySql,
   isoDate,
+  isSampleMetric,
+  subdayMillis,
+  previousTimeSeriesWindow,
   parseDateValue,
   stringifyKey,
   toNumber,
   truncateDate,
   DEFAULT_TIME_SERIES_ROW_CAP,
-  type Filter,
+  Filter,
+  type RollupQuery,
+  type RollupRow,
   type FindOptions,
   type ParamsType,
   type TimeSeriesQuery,
@@ -17,6 +22,7 @@ import {
   type TimeSeriesSeries,
   ValidationError,
 } from '@modern-admin/core'
+import { rollupSql, timeSeriesSql, toSeries } from './time-series-sql.js'
 import { PrismaProperty } from './property.js'
 import { filterToWhere, findOptionsToPrisma } from './converters.js'
 import type {
@@ -104,7 +110,7 @@ export class PrismaResource extends BaseResource {
     this.dialect = config.dialect ?? 'pg'
     this.timeSeriesRowCap =
       config.timeSeriesRowCap && config.timeSeriesRowCap > 0
-        ? Math.floor(config.timeSeriesRowCap)
+        ? Math.max(1, Math.floor(config.timeSeriesRowCap))
         : DEFAULT_TIME_SERIES_ROW_CAP
 
     const idField = config.model.fields.find((f) => f.isId)
@@ -391,42 +397,51 @@ export class PrismaResource extends BaseResource {
     return true
   }
 
+  private analyticsRelation() {
+    const client = this.db()
+    // Raw SQL bypasses model extensions, which can enforce access restrictions.
+    if (
+      typeof client.$queryRaw !== 'function' ||
+      (client._extensions && !client._extensions.isEmpty?.())
+    )
+      return
+    const table = this.model.dbName ?? client[this.clientKey]?.$name ?? this.model.name
+    const schema = this.model.schema ?? this.client._engineConfig?.adapter?.options?.schema
+    return { table, schema }
+  }
+
+  override async aggregateRollup(query: RollupQuery): Promise<RollupRow[] | undefined> {
+    const relation = this.analyticsRelation()
+    if (!relation) return
+    const where = filterToWhere(new Filter(query.filters, this), this.dialect)
+    const plan = rollupSql(this, relation, where, query)
+    if (!plan) return
+    const rows = await this.db().$queryRaw(plan.statement)
+    return rows.map(plan.decode)
+  }
+
   override async aggregateTimeSeries(
     filter: Filter,
     query: TimeSeriesQuery,
   ): Promise<TimeSeriesResult> {
-    const series = await this.runTimeSeries(filter, query)
-    let previous: TimeSeriesSeries[] | undefined
-    let truncated = series.truncated
-    if (query.comparePrevious) {
-      const span = query.to.getTime() - query.from.getTime()
-      const prevTo = new Date(query.from.getTime())
-      const prevFrom = new Date(query.from.getTime() - span)
-      const prev = await this.runTimeSeries(filter, { ...query, from: prevFrom, to: prevTo })
-      previous = prev.series
-      truncated = truncated || prev.truncated
-    }
+    const where = filterToWhere(filter, this.dialect)
+    const series = await this.runTimeSeries(where, query)
+    const previous = query.comparePrevious
+      ? await this.runTimeSeries(where, previousTimeSeriesWindow(query))
+      : undefined
     return {
-      series: series.series,
+      series,
       ...(previous ? { previous } : {}),
-      sql: series.sql,
-      ...(truncated ? { truncated: true } : {}),
+      ...(!isSampleMetric(query.metric) && !subdayMillis(query.step)
+        ? { sql: buildDisplaySql(this.dialect, this.databaseName(), query, filter) }
+        : {}),
     }
   }
 
-  /**
-   * Pull rows in the date window via `findMany` and bucket in JS. Prisma's
-   * typed client cannot `DATE_TRUNC`, so bucketing stays application-side.
-   *
-   * The scan is bounded by `timeSeriesRowCap` (fetch `cap + 1`, keep `cap`)
-   * so an unexpectedly wide window can't load the whole table into memory.
-   * Rows are ordered newest-first, so when the cap is hit the most recent
-   * window is kept and `truncated` is flagged for the caller.
-   */
   private async runTimeSeries(
-    filter: Filter,
+    where: Record<string, unknown>,
     query: TimeSeriesQuery,
-  ): Promise<{ series: TimeSeriesSeries[]; sql: string; truncated: boolean }> {
+  ): Promise<TimeSeriesSeries[]> {
     const dateField = this.model.fields.find((f) => f.name === query.dateField)
     if (!dateField) {
       throw new Error(
@@ -445,35 +460,27 @@ export class PrismaResource extends BaseResource {
       if (!f) throw new Error(`aggregateTimeSeries: groupBy "${query.groupBy}" not found`)
     }
 
-    const baseWhere = filterToWhere(filter, this.dialect)
-    const where: Record<string, unknown> = {
-      ...baseWhere,
-      [query.dateField]: { gte: query.from, lte: query.to },
+    const relation = this.analyticsRelation()
+    if (relation) {
+      const statement = timeSeriesSql(this, relation, where, query)
+      if (statement) return toSeries(this, query, await this.db().$queryRaw(statement))
     }
-    const select: Record<string, true> = { [query.dateField]: true }
-    if (query.field) select[query.field] = true
-    if (query.groupBy) select[query.groupBy] = true
 
-    // Fetch one more than the cap so we can detect (and flag) truncation
-    // without a second COUNT round-trip. Newest-first ordering keeps the
-    // most recent window when the cap is exceeded.
-    const cap = this.timeSeriesRowCap
-    const fetched = (await this.delegate().findMany({
-      where,
-      select,
-      orderBy: { [query.dateField]: 'desc' },
-      take: cap + 1,
-    })) as Array<Record<string, unknown>>
-    const truncated = fetched.length > cap
-    const rows = truncated ? fetched.slice(0, cap) : fetched
-
-    const seriesMap = new Map<
-      string,
-      Map<string, { sum: number; count: number; min: number; max: number }>
-    >()
+    type Bucket = {
+      sum: number
+      count: number
+      min: number
+      max: number
+      firstAt: number
+      lastAt: number
+      first: number
+      last: number
+      values?: number[]
+    }
+    const seriesMap = new Map<string, Map<string, Bucket>>()
     const fromIso = isoDate(query.from)
 
-    for (const row of rows) {
+    for await (const row of this.timeSeriesRows(where, query)) {
       const dateVal = row[query.dateField]
       const date = dateVal instanceof Date ? dateVal : new Date(String(dateVal))
       if (Number.isNaN(date.getTime())) continue
@@ -495,12 +502,28 @@ export class PrismaResource extends BaseResource {
       const entry = inner.get(bucketKey)
       if (!entry) {
         inner.set(bucketKey, {
+          firstAt: date.getTime(),
+          lastAt: date.getTime(),
+          first: numericVal,
+          last: numericVal,
+          values: query.metric === 'p95' || query.metric === 'p99' ? [numericVal] : undefined,
           sum: numericVal,
           count: 1,
           min: numericVal,
           max: numericVal,
         })
       } else {
+        // The delegate pages by primary key ascending, so the first tie
+        // keeps the lowest id and the last tie takes the highest.
+        if (date.getTime() < entry.firstAt) {
+          entry.firstAt = date.getTime()
+          entry.first = numericVal
+        }
+        if (date.getTime() >= entry.lastAt) {
+          entry.lastAt = date.getTime()
+          entry.last = numericVal
+        }
+        entry.values?.push(numericVal)
         entry.sum += numericVal
         entry.count += 1
         if (numericVal < entry.min) entry.min = numericVal
@@ -509,8 +532,25 @@ export class PrismaResource extends BaseResource {
     }
 
     // Reduce per-bucket entry to scalar based on metric.
-    const reduce = (e: { sum: number; count: number; min: number; max: number }): number => {
+    const reduce = (e: Bucket): number | null => {
       switch (query.metric) {
+        case 'first':
+          return e.first
+        case 'last':
+          return e.last
+        case 'delta':
+          return e.count < 2 ? null : e.last - e.first
+        case 'rate':
+          return e.lastAt === e.firstAt
+            ? null
+            : (1000 * (e.last - e.first)) / (e.lastAt - e.firstAt)
+        case 'p95':
+        case 'p99': {
+          const values = e.values!.sort((a, b) => a - b)
+          const rank = (values.length - 1) * (query.metric === 'p95' ? 0.95 : 0.99)
+          const low = Math.floor(rank)
+          return values[low]! + (values[Math.ceil(rank)]! - values[low]!) * (rank - low)
+        }
         case 'count':
           return e.count
         case 'sum':
@@ -526,16 +566,24 @@ export class PrismaResource extends BaseResource {
 
     // Top-N truncation by total metric value.
     const topN = query.topN ?? 10
-    const totals = Array.from(seriesMap.entries()).map(([key, inner]) => {
-      let total = 0
-      for (const e of inner.values()) total += reduce(e)
-      return [key, total] as const
-    })
+    const totals: [string, number][] = []
+    for (const [key, inner] of seriesMap) {
+      let total: number | undefined
+      for (const e of inner.values()) {
+        const value = reduce(e)
+        if (value != null) total = (total ?? 0) + value
+      }
+      if (total != null) totals.push([key, total])
+    }
     totals.sort((a, b) => b[1] - a[1])
     const keep = new Set(totals.slice(0, topN).map(([k]) => k))
-    const otherInner = new Map<string, { sum: number; count: number; min: number; max: number }>()
+    const otherInner = new Map<string, Bucket>()
     for (const [key, inner] of seriesMap) {
       if (keep.has(key)) continue
+      if (isSampleMetric(query.metric)) {
+        seriesMap.delete(key)
+        continue
+      }
       for (const [bucket, e] of inner) {
         const cur = otherInner.get(bucket)
         if (!cur) {
@@ -554,15 +602,40 @@ export class PrismaResource extends BaseResource {
     const seriesOut: TimeSeriesSeries[] = []
     for (const [key, inner] of seriesMap) {
       const points = Array.from(inner.entries())
-        .map(([date, e]) => ({ date, value: reduce(e) }))
+        .flatMap(([date, e]) => {
+          const value = reduce(e)
+          return value === null ? [] : [{ date, value }]
+        })
         .sort((a, b) => a.date.localeCompare(b.date))
-      seriesOut.push({ key, points })
+      if (points.length) seriesOut.push({ key, points })
     }
 
-    return {
-      series: seriesOut,
-      sql: buildDisplaySql(this.dialect, this.databaseName(), query, filter),
-      truncated,
+    return seriesOut
+  }
+
+  /** Delegate-only clients and filters that require Prisma still cover the full range. */
+  private async *timeSeriesRows(filters: Record<string, unknown>, query: TimeSeriesQuery) {
+    const id = this.idField.name
+    const select: Record<string, true> = { [id]: true, [query.dateField]: true }
+    if (query.field) select[query.field] = true
+    if (query.groupBy) select[query.groupBy] = true
+    const range = { [query.dateField]: { gte: query.from, lte: query.to } }
+    const where = Object.keys(filters).length ? { AND: [filters, range] } : range
+    const take = Math.min(5000, this.timeSeriesRowCap)
+    let cursor: unknown
+    while (true) {
+      const rows = (await this.delegate().findMany({
+        where,
+        select,
+        orderBy: { [id]: 'asc' },
+        take,
+        ...(cursor === undefined ? {} : { cursor: { [id]: cursor }, skip: 1 }),
+      })) as Array<Record<string, unknown>>
+      yield* rows
+      if (rows.length < take) return
+      const last = rows.at(-1)?.[id]
+      if (last == null || last === cursor) throw new Error('Time-series cursor did not advance')
+      cursor = last
     }
   }
 

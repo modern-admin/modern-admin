@@ -1,5 +1,5 @@
 // Screenshot-based verification that each ChartDef `visualisation`
-// (kpi / line / area / bar) actually renders as the type it advertises.
+// (kpi / line / area / bar / stat / gauge / barGauge) actually renders as the type it advertises.
 //
 // One ChartDef per visualisation type is seeded directly via PUT
 // `/admin/api/dashboard`. The page then loads, every widget is screenshot
@@ -9,6 +9,7 @@
 // `recharts-bar`). The KPI variant has no SVG — it renders the
 // `<KpiCard>` component which has no `<svg>` body inside the card.
 
+import { uuidv7 } from '@modern-admin/core'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
 const API_URL = process.env.E2E_API_URL ?? 'http://localhost:3001'
@@ -24,7 +25,7 @@ async function resetDashboard(request: APIRequestContext): Promise<void> {
 
 function makeChartDef(overrides: Record<string, unknown>): Record<string, unknown> {
   return {
-    id: crypto.randomUUID(),
+    id: uuidv7(),
     resource: 'posts',
     dateField: 'publishedAt',
     metric: 'count',
@@ -64,7 +65,7 @@ test.describe.configure({ mode: 'serial' })
 
 test.describe('Dashboard chart visualisations — rendered types', () => {
   test.beforeAll(async ({ request }) => {
-    // Seed all four charts in one go so we screenshot the page once.
+    // Seed all charts in one go so we screenshot the page once.
     await seed(request, [
       makeChartDef({
         title: 'KPI variant',
@@ -90,6 +91,30 @@ test.describe('Dashboard chart visualisations — rendered types', () => {
         step: 'month',
         order: 3,
       }),
+      makeChartDef({
+        title: 'Latest posts',
+        visualisation: 'stat',
+        step: 'month',
+        order: 4,
+        layout: { x: 0, y: 16, w: 4, h: 6 },
+      }),
+      makeChartDef({
+        title: 'Post goal',
+        visualisation: 'gauge',
+        step: 'all',
+        order: 5,
+        scale: { min: 0, max: 1000 },
+        layout: { x: 4, y: 16, w: 4, h: 6 },
+      }),
+      makeChartDef({
+        title: 'By author',
+        visualisation: 'barGauge',
+        step: 'all',
+        groupBy: 'authorId',
+        topN: 3,
+        order: 6,
+        layout: { x: 8, y: 16, w: 4, h: 6 },
+      }),
     ])
   })
 
@@ -106,31 +131,26 @@ test.describe('Dashboard chart visualisations — rendered types', () => {
     await waitForChart(page, 'Area variant')
     await waitForChart(page, 'Bar variant')
 
+    await expect(page.locator('[data-slot=stat] polyline')).toBeVisible()
+    await expect(page.locator('[data-slot=gauge] path')).toHaveCount(2)
+    await expect(page.locator('[data-slot=bar-gauge] li')).toHaveCount(4)
     // Allow a beat for Recharts to draw paths.
     await page.waitForTimeout(800)
 
     // Take per-widget screenshots so the user can compare visually.
     const cards: Record<string, ReturnType<Page['locator']>> = {
       kpi: page
-        .locator('div')
-        .filter({ hasText: /^KPI variant$/ })
-        .locator('xpath=ancestor::*[contains(@class,"flex flex-col")][1]')
-        .first(),
+        .locator('[data-slot=dashboard-tile] [data-slot=card]')
+        .filter({ has: page.getByTitle('KPI variant', { exact: true }) }),
       line: page
-        .locator('div')
-        .filter({ hasText: /^Line variant$/ })
-        .locator('xpath=ancestor::*[contains(@class,"flex flex-col")][1]')
-        .first(),
+        .locator('[data-slot=dashboard-tile] [data-slot=card]')
+        .filter({ has: page.getByTitle('Line variant', { exact: true }) }),
       area: page
-        .locator('div')
-        .filter({ hasText: /^Area variant$/ })
-        .locator('xpath=ancestor::*[contains(@class,"flex flex-col")][1]')
-        .first(),
+        .locator('[data-slot=dashboard-tile] [data-slot=card]')
+        .filter({ has: page.getByTitle('Area variant', { exact: true }) }),
       bar: page
-        .locator('div')
-        .filter({ hasText: /^Bar variant$/ })
-        .locator('xpath=ancestor::*[contains(@class,"flex flex-col")][1]')
-        .first(),
+        .locator('[data-slot=dashboard-tile] [data-slot=card]')
+        .filter({ has: page.getByTitle('Bar variant', { exact: true }) }),
     }
 
     for (const [name, card] of Object.entries(cards)) {
@@ -155,6 +175,10 @@ test.describe('Dashboard chart visualisations — rendered types', () => {
     // is the SVG with role="application"; legend icons are separate SVGs).
 
     const kpi = cards.kpi!
+    await expect(kpi.getByRole('button', { name: 'Refresh', exact: true })).toHaveAttribute(
+      'aria-description',
+      /Saved intervals used/,
+    )
     await expect(kpi.getByRole('application')).toHaveCount(0)
     // Quick check that the big number rendered.
     await expect(

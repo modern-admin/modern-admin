@@ -2,6 +2,16 @@ import { Logger } from '@nestjs/common'
 import { z } from 'zod/v4'
 import {
   chartDefZ,
+  chartFormatZ,
+  chartTransformStepZ,
+  chartVisualisationZ,
+  aggregationOpZ,
+  aggregationStepZ,
+  timeRangePresetZ,
+  refreshSecondsZ,
+  missingValuesZ,
+  chartThresholdsZ,
+  gaugeScaleZ,
   type CurrentAdmin,
   type FilterMap,
   filterMapZ,
@@ -596,9 +606,12 @@ export function buildAiAssistantTools({
         .string()
         .min(1)
         .describe('Resource id (snake_case, matches a registered admin resource)'),
-      visualisation: z
-        .enum(['kpi', 'line', 'area', 'bar'])
-        .describe('kpi = single KPI tile; line/area/bar = time-series chart'),
+      visualisation: chartVisualisationZ.describe(
+        'kpi = period total, stat = latest bucket with trend, gauge = period value on a scale, barGauge = compare grouped values, line/area/bar = time series, statusHistory = sampled states, stateTimeline = state durations, heatmap = intensity by time and group',
+      ),
+      scale: gaugeScaleZ
+        .optional()
+        .describe('Gauge bounds, default 0 to 100. Bar gauges auto-scale if omitted.'),
       dateField: z
         .string()
         .min(1)
@@ -609,28 +622,28 @@ export function buildAiAssistantTools({
             'See "Available date fields per resource" in the create_dashboard_chart ' +
             'description for the exact valid paths for each resource.',
         ),
-      step: z
-        .enum(['day', 'week', 'month', 'year', 'all'])
-        .describe(
-          'Bucket granularity. Must be "all" for kpi. Use "day"/"week"/"month"/"year" for time-series.',
-        ),
-      metric: z.enum(['count', 'sum', 'avg', 'min', 'max']).describe('Aggregation function'),
-      field: z
-        .string()
+      step: aggregationStepZ.describe(
+        'Bucket granularity. Must be "all" for kpi, gauge and barGauge. Use sub-day steps only for short windows.',
+      ),
+      metric: aggregationOpZ.describe(
+        'Use avg on boolean probes for availability, last for current readings, rate for change per second.',
+      ),
+      format: chartFormatZ
         .optional()
-        .describe('Property path to aggregate (required for sum/avg/min/max)'),
+        .describe('Percent expects a fraction between 0 and 1. Duration expects seconds.'),
+      transform: z.array(chartTransformStepZ).max(8).optional(),
+      thresholds: chartThresholdsZ.optional(),
+      refreshSeconds: refreshSecondsZ.optional(),
+      missingValues: missingValuesZ.optional(),
+      field: z.string().optional().describe('Property path to aggregate (required except count)'),
       groupBy: z
         .string()
         .optional()
-        .describe('Optional secondary breakdown field (produces one series per value)'),
-      timeRange: z
-        .enum(['7d', '30d', '90d', '1y', 'all'])
+        .describe('Optional breakdown for time series, history, timeline, heatmap or barGauge'),
+      timeRange: timeRangePresetZ
+        .exclude(['custom'])
         .default('30d')
         .describe('Default time window'),
-      width: z
-        .enum(['half', 'full'])
-        .default('half')
-        .describe('Tile width: half = 1 of 2 columns, full = full row'),
       filters: filterMapZ
         .optional()
         .describe(
@@ -678,7 +691,8 @@ export function buildAiAssistantTools({
             visualisation: c.visualisation,
             step: c.step,
             metric: c.metric,
-            width: c.width,
+            layout: c.layout,
+            scale: c.scale,
             groupId: c.groupId,
             order: c.order,
           })),
@@ -741,7 +755,12 @@ export function buildAiAssistantTools({
             filters: input.filters ?? {},
             quickFilters: input.quickFilters ?? [],
             topN: 10,
-            width: input.width,
+            format: input.format,
+            transform: input.transform,
+            scale: input.scale,
+            thresholds: input.thresholds,
+            refreshSeconds: input.refreshSeconds,
+            missingValues: input.missingValues,
             timeRange: { preset: input.timeRange },
             ...(resolvedGroupId ? { groupId: resolvedGroupId } : {}),
             createdAt: now,
@@ -797,7 +816,8 @@ export function buildAiAssistantTools({
             ...prev,
             ...patch,
             ...(patchDateField !== undefined ? { dateField: patchDateField } : {}),
-            ...(patchGroupId !== undefined ? { groupId: patchGroupId } : {}),
+            groupId: patchGroupId ?? prev.groupId,
+            layout: patchGroupId && patchGroupId !== prev.groupId ? undefined : prev.layout,
             ...(patch.timeRange ? { timeRange: { preset: patch.timeRange } } : {}),
             id,
             updatedAt: new Date().toISOString(),
