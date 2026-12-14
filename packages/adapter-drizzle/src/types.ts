@@ -7,6 +7,8 @@ export interface DrizzleColumn {
   name: string
   /** drizzle's runtime data tag — 'string', 'number', 'boolean', 'date', 'json', 'bigint', 'buffer', 'array'. */
   dataType: string
+  /** Decode a raw SQL result as a value of this column. */
+  mapFromDriverValue?(value: unknown): unknown
   /** specific column kind such as 'PgUUID', 'PgEnum', 'PgText', 'PgArray'. Optional. */
   columnType?: string
   primary?: boolean

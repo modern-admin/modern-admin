@@ -461,7 +461,10 @@ export class DrizzleResource extends BaseResource {
       rows = await this.db()
         .select({
           bucket: sql`bucket`,
-          series_key: sql`series_key`,
+          // A raw CTE alias loses the column decoder used by ordinary selects and rollups.
+          series_key: groupCol?.mapFromDriverValue
+            ? sql`series_key`.mapWith(groupCol.mapFromDriverValue.bind(groupCol))
+            : sql`series_key`,
           is_other: sql`is_other`,
           value: sql`value`,
         })

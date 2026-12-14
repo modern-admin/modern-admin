@@ -456,7 +456,7 @@ describe('DrizzleResource.aggregateTimeSeries', () => {
   })
 })
 
-it('aggregates boolean probes and per-second rates in five-minute UTC buckets', async () => {
+it('preserves boolean group keys across rollups and aggregates probes in five-minute UTC buckets', async () => {
   using sqlite = new Database(':memory:')
   const table = sqliteTable('checks', {
     id: integer('id').primaryKey(),
@@ -476,6 +476,26 @@ it('aggregates boolean probes and per-second rates in five-minute UTC buckets', 
   })
   const query = { dateField: 'at', step: '5m' as const, from: new Date(0), to: new Date(600000) }
   const filter = new Filter({}, resource)
+  const rollup = await resource.aggregateRollup({
+    dateField: 'at',
+    dimensions: ['ok'],
+    filters: {},
+    grain: 'day',
+    from: query.from,
+    until: query.to,
+    limit: 10,
+  })
+  const keys = ['false', 'true']
+  expect(rollup?.map((row) => row.dimensions[0]).sort()).toEqual(keys)
+  for (const metric of ['count', 'last'] as const) {
+    const direct = await resource.aggregateTimeSeries(filter, {
+      ...query,
+      metric,
+      groupBy: 'ok',
+      ...(metric === 'last' ? { field: 'battery' } : {}),
+    })
+    expect(direct.series.map((series) => series.key).sort()).toEqual(keys)
+  }
   const avg = await resource.aggregateTimeSeries(filter, { ...query, metric: 'avg', field: 'ok' })
   expect(avg.series[0]!.points.map((p) => p.value)).toEqual([0.5, 1])
   const rate = await resource.aggregateTimeSeries(filter, {
