@@ -20,6 +20,10 @@ const matchesWhere = (row: FakeRow, where: Record<string, unknown> | undefined):
   for (const key of Object.keys(where)) {
     const cond = where[key]
     if (cond == null) continue
+    if (key === 'AND' && Array.isArray(cond)) {
+      if (!cond.every((clause) => matchesWhere(row, clause))) return false
+      continue
+    }
     const val = row[key]
     if (typeof cond !== 'object' || cond === null) {
       if (val !== cond) return false
@@ -35,6 +39,8 @@ const matchesWhere = (row: FakeRow, where: Record<string, unknown> | undefined):
     )
       return false
     if ('in' in c && Array.isArray(c.in) && !c.in.includes(val)) return false
+    if (val instanceof Date && c.gte instanceof Date && val < c.gte) return false
+    if (val instanceof Date && c.lte instanceof Date && val > c.lte) return false
     if ('gte' in c && typeof val === 'number' && typeof c.gte === 'number' && val < c.gte)
       return false
     if ('lte' in c && typeof val === 'number' && typeof c.lte === 'number' && val > c.lte)
@@ -55,6 +61,7 @@ export const createDelegate = (initial: FakeRow[] = [], idField = 'id'): FakeDel
         where?: Record<string, unknown>
         take?: number
         skip?: number
+        cursor?: Record<string, unknown>
         orderBy?: Record<string, 'asc' | 'desc'>
       }
       let result = rows.filter((r) => matchesWhere(r, a.where))
@@ -66,6 +73,10 @@ export const createDelegate = (initial: FakeRow[] = [], idField = 'id'): FakeDel
           if (xv === yv) return 0
           return (xv < yv ? -1 : 1) * (dir === 'desc' ? -1 : 1)
         })
+      }
+      if (a.cursor) {
+        const index = result.findIndex((r) => matchesWhere(r, a.cursor))
+        result = index < 0 ? [] : result.slice(index)
       }
       if (a.skip) result = result.slice(a.skip)
       if (a.take != null) result = result.slice(0, a.take)

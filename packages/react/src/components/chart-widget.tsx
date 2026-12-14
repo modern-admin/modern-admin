@@ -1,8 +1,8 @@
 // Dashboard tile rendering one ChartDef. Phase 10 brings:
-//  • Per-widget toolbar (step / range / width / SQL toggle) — changes persist
+//  • Per-widget toolbar (step / range / SQL toggle) — changes persist
 //    via `onUpdate` so a tweak survives reload without re-opening the builder.
 //  • Time-series chart (date X-axis, value Y-axis) with multi-series via
-//    secondary `groupBy`. Zero-fill happens UI-side regardless of adapter.
+//    secondary `groupBy`. The UI handles missing buckets.
 //  • KPI mode = `step: 'all'` — sums the single bucket and shows period-over-
 //    period delta.
 //  • Graceful degradation when the adapter cannot do time-series aggregation
@@ -10,12 +10,11 @@
 
 import * as React from 'react'
 import {
+  CalendarRange,
   MoreHorizontal,
   Pencil,
   Trash2,
   RefreshCw,
-  Maximize2,
-  Minimize2,
   Code,
   Copy,
   Check,
@@ -26,6 +25,7 @@ import {
   Palette,
 } from 'lucide-react'
 import {
+  cn,
   Card,
   CardContent,
   CardHeader,
@@ -47,6 +47,7 @@ import {
   PopoverTrigger,
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -61,7 +62,6 @@ import type {
   ChartDef,
   ChartDefInput,
   AggregationStep,
-  ChartWidth,
   FilterCriterion,
   FilterInput,
   FilterMap,
@@ -72,6 +72,7 @@ import { useTimeSeries, useResource } from '../hooks.js'
 import { useI18n } from '../i18n.js'
 import { resolveRange } from '../use-dashboard-charts.js'
 import {
+  chartStep,
   fillTimeSeries,
   generateBuckets,
   makeLabelFormatter,
@@ -89,25 +90,38 @@ import {
   sumSeries,
   computeDelta,
 } from '../dashboard/compare.js'
+import { timeRangePresetZ, aggregationStepZ, subdayMillis } from '@modern-admin/core'
+import { HistoryPanel } from './history-panel.js'
+import {
+  defaultMissing,
+  isHistory,
+  preferredStep,
+  thresholdColor,
+} from '../dashboard/monitoring.js'
+import { MetricPanel } from './metric-panel.js'
 import { ChartSeriesColorsDialog } from './chart-series-colors-dialog.js'
 import { PropertyFilterInput } from './property-filter-input.js'
 import type { TimeSeriesQuery, TimeSeriesSeries } from '../client.js'
 import type { ChartTransformStep } from '@modern-admin/core'
 
-const PRESETS: TimeRangePreset[] = ['7d', '30d', '90d', '1y', 'all', 'custom']
-const STEPS: Exclude<AggregationStep, 'all'>[] = ['day', 'week', 'month', 'year']
+const PRESETS = timeRangePresetZ.options
+const STEPS = aggregationStepZ.exclude(['all']).options
 
 export interface ChartWidgetProps {
+  fill: boolean
+  editingLayout: boolean
   config: ChartDef
   onEdit(): void
   onDelete(): void
   onMove?(): void
-  /** Called when the user tweaks step / range / width directly on the widget. */
+  /** Called when the user tweaks step / range directly on the widget. */
   onUpdate(input: ChartDefInput): void
 }
 
 export function ChartWidget({
   config,
+  fill,
+  editingLayout,
   onEdit,
   onDelete,
   onMove,
@@ -116,25 +130,17 @@ export function ChartWidget({
   const { t, locale } = useI18n()
 
   const isKpi = config.visualisation === 'kpi'
-  // KPI charts force `step: 'all'`; the schema enforces this at save time.
-  // For very wide presets, automatically coarsen granularity so the point
-  // count stays manageable — 3650 daily buckets for 'all' would render an
-  // unreadable axis and cause significant memory pressure in Recharts.
-  const renderStep: AggregationStep = isKpi
-    ? 'all'
-    : config.timeRange.preset === 'all' && (config.step === 'day' || config.step === 'week')
-      ? 'month'
-      : config.timeRange.preset === '1y' && config.step === 'day'
-        ? 'week'
-        : config.step
-
-  // Resolve the time-range preset to concrete from/to per render so cards
-  // automatically reflect "now" as days roll over without re-saving.
-  const range = React.useMemo(() => resolveRange(config.timeRange), [config.timeRange])
+  const initialRange = React.useMemo(() => resolveRange(config.timeRange), [config.timeRange])
+  const renderStep = isKpi ? 'all' : chartStep(config.step, initialRange)
 
   // Previous-period overlay is only meaningful without a breakdown: top-N is
   // computed independently per window, so grouped series keys aren't stable.
-  const compareActive = !isKpi && config.comparePrevious === true && !config.groupBy
+  const compareActive =
+    renderStep !== 'all' &&
+    !isHistory(config.visualisation) &&
+    config.visualisation !== 'stat' &&
+    config.comparePrevious === true &&
+    !config.groupBy
 
   // If the saved ChartDef pre-dates the groupByLabelResource feature (i.e.,
   // groupBy is set but groupByLabelResource is not), derive it from the
@@ -166,8 +172,7 @@ export function ChartWidget({
       dateField: config.dateField,
       step: renderStep as TimeSeriesQuery['step'],
       metric: config.metric,
-      from: range.from,
-      to: range.to,
+      ...initialRange,
       ...(config.field ? { field: config.field } : {}),
       ...(!isKpi && config.groupBy ? { groupBy: config.groupBy } : {}),
       ...(!isKpi && config.groupBy ? { topN: config.topN } : {}),
@@ -177,16 +182,26 @@ export function ChartWidget({
       ...(Object.keys(config.filters).length ? { filters: config.filters } : {}),
       ...(isKpi || compareActive ? { comparePrevious: true as const } : {}),
     }),
-    [config, range, isKpi, compareActive, renderStep, effectiveLabelResource],
+    [config, initialRange, isKpi, compareActive, renderStep, effectiveLabelResource],
   )
 
-  const { data, isLoading, isError, refetch, isFetching } = useTimeSeries(query)
+  const { data, isLoading, isError, refetch, isFetching } = useTimeSeries(query, config)
+  const range = data?.window ?? initialRange
+  const missing = config.missingValues ?? defaultMissing(config)
+
+  const refreshLabel = data?.rollup?.refreshedAt
+    ? t('dashboard:widget.rollupStatus')
+        .replace('{cached}', String(data.rollup.cached))
+        .replace('{computed}', String(data.rollup.computed))
+        .replace('{time}', new Date(data.rollup.refreshedAt).toLocaleString(locale))
+    : t('common:refresh')
 
   const [showSql, setShowSql] = React.useState(false)
   const [sqlCopied, setSqlCopied] = React.useState(false)
 
   // Draft from/to — only committed when the user clicks Apply.
   // Seeded from `config.timeRange` when preset changes to 'custom'.
+  const [rangeOpen, setRangeOpen] = React.useState(false)
   const [draftFrom, setDraftFrom] = React.useState(range.from)
   const [draftTo, setDraftTo] = React.useState(range.to)
 
@@ -210,18 +225,29 @@ export function ChartWidget({
     if (preset === 'custom') {
       // Seed draft with the currently resolved window — user can then narrow
       // it and click Apply without triggering an immediate refetch.
-      setDraftFrom(range.from)
-      setDraftTo(range.to)
+      setDraftFrom(range.from.slice(0, 10))
+      setDraftTo(range.to.slice(0, 10))
+      setRangeOpen(true)
       update({
-        timeRange: { preset: 'custom', from: range.from, to: range.to } as TimeRange,
+        timeRange: {
+          preset: 'custom',
+          from: range.from.slice(0, 10),
+          to: range.to.slice(0, 10),
+        } as TimeRange,
       })
     } else {
-      update({ timeRange: { preset } as TimeRange })
+      update({
+        timeRange: { preset } as TimeRange,
+        ...(renderStep !== 'all' && (subdayMillis(renderStep) || preferredStep(preset) !== 'day')
+          ? { step: preferredStep(preset) }
+          : {}),
+      })
     }
   }
 
   const applyCustomRange = (): void => {
-    if (draftFrom && draftTo) {
+    if (draftFrom && draftTo && draftFrom <= draftTo) {
+      setRangeOpen(false)
       update({
         timeRange: { preset: 'custom', from: draftFrom, to: draftTo } as TimeRange,
       })
@@ -233,13 +259,8 @@ export function ChartWidget({
     update({ step })
   }
 
-  const onWidthToggle = (): void => {
-    update({ width: (config.width === 'full' ? 'half' : 'full') as ChartWidth })
-  }
-
-  // ── Render ────────────────────────────────────────────────────────────
-
-  const heightClass = isKpi ? 'h-32' : 'h-[320px]'
+  const heightClass =
+    fill || isHistory(config.visualisation) ? 'h-full' : isKpi ? 'h-32' : 'h-[320px]'
 
   const resolvedLabels = data?.resolvedLabels
   const seriesLabel = React.useCallback(
@@ -262,10 +283,22 @@ export function ChartWidget({
   )
 
   const chartSeries = React.useMemo(() => {
-    const primary = transformSeries(
-      prepareSeries(data?.series ?? [], range, renderStep, seriesLabel),
-      config.transform,
-    ).map((s) => {
+    // A stat reports the latest observed bucket. Do not invent a zero after
+    // the last measurement when a time window extends beyond the source data.
+    const raw = data?.series ?? []
+    const prepared =
+      renderStep === 'all'
+        ? raw.map((s) => ({ ...s, label: seriesLabel(s.key) }))
+        : prepareSeries(raw, range, renderStep, seriesLabel, missing)
+    if (config.visualisation === 'stat') {
+      for (const [i, series] of prepared.entries()) {
+        const dates = raw[i]!.points.map((point) => point.date).sort()
+        series.points = series.points.filter(
+          (point) => dates.length && point.date >= dates[0]! && point.date <= dates.at(-1)!,
+        )
+      }
+    }
+    const primary = transformSeries(prepared, config.transform).map((s) => {
       const color = config.series?.[s.key]?.color
       return color ? { ...s, color } : s
     })
@@ -274,7 +307,7 @@ export function ChartWidget({
     if (!prevRange) return primary
     const currentBuckets = generateBuckets(range.from, range.to, renderStep)
     const overlays = transformSeries(
-      alignPreviousSeries(data.previous, prevRange, currentBuckets, renderStep),
+      alignPreviousSeries(data.previous, prevRange, currentBuckets, renderStep, missing),
       config.transform,
     ).map((s) => ({
       key: s.key,
@@ -294,6 +327,8 @@ export function ChartWidget({
     seriesLabel,
     compareActive,
     config.transform,
+    missing,
+    config.visualisation,
     config.series,
     t,
   ])
@@ -301,8 +336,10 @@ export function ChartWidget({
   // Period-over-period delta on raw (pre-transform) totals.
   const delta = React.useMemo(
     () =>
-      compareActive && data ? computeDelta(sumSeries(data.series), sumSeries(data.previous)) : null,
-    [compareActive, data],
+      compareActive && data && (config.metric === 'count' || config.metric === 'sum')
+        ? computeDelta(sumSeries(data.series), sumSeries(data.previous))
+        : null,
+    [compareActive, data, config.metric],
   )
 
   const [colorsOpen, setColorsOpen] = React.useState(false)
@@ -333,11 +370,18 @@ export function ChartWidget({
   const unsupported = data && data.supported === false
 
   return (
-    <Card className="flex flex-col">
-      <CardHeader className="flex flex-row items-center justify-between gap-2 p-3 pb-2 space-y-0 sm:p-6 sm:pb-2">
+    <Card className={cn('flex flex-col @container', fill && 'h-full overflow-hidden')}>
+      <CardHeader
+        className={cn(
+          'flex flex-row items-center justify-between gap-2 p-3 pb-2 sm:p-3 sm:pb-2',
+          editingLayout && 'pl-9 pr-16 sm:pl-9 sm:pr-16',
+        )}
+      >
         <CardTitle className="flex min-w-0 items-center gap-2 text-sm font-medium pr-2">
-          <span className="truncate">{config.title || t('chart:untitled')}</span>
-          {delta && (
+          <span className="truncate" title={config.title}>
+            {config.title || t('chart:untitled')}
+          </span>
+          {delta && !editingLayout && (
             <span
               title={t('dashboard:widget.previousPeriod')}
               className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-medium tabular-nums ${
@@ -357,89 +401,83 @@ export function ChartWidget({
             </span>
           )}
         </CardTitle>
-        <div className="flex items-center gap-1 shrink-0">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7"
-            onClick={onWidthToggle}
-            aria-label={
-              config.width === 'full' ? t('dashboard:widget.shrink') : t('dashboard:widget.expand')
-            }
-          >
-            {config.width === 'full' ? (
-              <Minimize2 className="size-3.5" />
-            ) : (
-              <Maximize2 className="size-3.5" />
-            )}
-          </Button>
-          {data?.sql && (
-            <Button
-              variant={showSql ? 'secondary' : 'ghost'}
-              size="icon"
-              className="size-7"
-              onClick={() => setShowSql((v) => !v)}
-              aria-label={t('dashboard:widget.toggleSql')}
-            >
-              <Code className="size-3.5" />
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            className="size-7"
-            onClick={() => refetch()}
-            disabled={isFetching}
-            aria-label={t('common:refresh')}
-          >
-            <RefreshCw className={`size-3.5 ${isFetching ? 'animate-spin' : ''}`} />
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+        {!editingLayout && (
+          <div className="flex items-center gap-1 shrink-0">
+            {data?.sql && (
               <Button
-                variant="ghost"
+                variant={showSql ? 'secondary' : 'ghost'}
                 size="icon"
                 className="size-7"
-                aria-label={t('common:openMenu')}
+                onClick={() => setShowSql((v) => !v)}
+                aria-label={t('dashboard:widget.toggleSql')}
               >
-                <MoreHorizontal className="size-3.5" />
+                <Code className="size-3.5" />
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={onEdit}>
-                <Pencil className="size-4 mr-2" />
-                {t('chart:editChart')}
-              </DropdownMenuItem>
-              {!isKpi && (
-                <DropdownMenuItem onClick={() => setColorsOpen(true)}>
-                  <Palette className="size-4 mr-2" />
-                  {t('dashboard:widget.editColors')}
+            )}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              aria-label={t('common:refresh')}
+              aria-description={data?.rollup?.refreshedAt ? refreshLabel : undefined}
+              title={refreshLabel}
+            >
+              <RefreshCw className={`size-3.5 ${isFetching ? 'animate-spin' : ''}`} />
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-7"
+                  aria-label={t('common:openMenu')}
+                >
+                  <MoreHorizontal className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={onEdit}>
+                  <Pencil className="size-4 mr-2" />
+                  {t('chart:editChart')}
                 </DropdownMenuItem>
-              )}
-              {onMove && (
-                <DropdownMenuItem onClick={onMove}>
-                  <FolderSymlink className="size-4 mr-2" />
-                  {t('chart:moveToGroup')}
+                {!isKpi && !isHistory(config.visualisation) && (
+                  <DropdownMenuItem onClick={() => setColorsOpen(true)}>
+                    <Palette className="size-4 mr-2" />
+                    {t('dashboard:widget.editColors')}
+                  </DropdownMenuItem>
+                )}
+                {onMove && (
+                  <DropdownMenuItem onClick={onMove}>
+                    <FolderSymlink className="size-4 mr-2" />
+                    {t('chart:moveToGroup')}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={onDelete}
+                  className="text-destructive focus:text-destructive"
+                >
+                  <Trash2 className="size-4 mr-2" />
+                  {t('chart:deleteChart')}
                 </DropdownMenuItem>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onClick={onDelete}
-                className="text-destructive focus:text-destructive"
-              >
-                <Trash2 className="size-4 mr-2" />
-                {t('chart:deleteChart')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
       </CardHeader>
 
-      <CardContent className="flex-1 p-3 pt-0 space-y-3 sm:p-6 sm:pt-0">
+      <CardContent
+        className={cn(
+          'flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:p-3',
+          editingLayout && 'pb-9 sm:pb-9',
+        )}
+      >
         {/* Toolbar — quick filters + step + range + window display, all in one
             row. Hidden for unsupported adapters because changing knobs would
             have no effect. Quick filters apply immediately on change. */}
-        {!unsupported && (
+        {!editingLayout && !unsupported && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {quickFilterPaths.length > 0 &&
               resourceConfig &&
@@ -457,20 +495,19 @@ export function ChartWidget({
                   />
                 )
               })}
-            {!isKpi && (
-              <Select
-                value={config.step === 'all' ? 'day' : config.step}
-                onValueChange={(v) => onStepChange(v as AggregationStep)}
-              >
+            {renderStep !== 'all' && (
+              <Select value={renderStep} onValueChange={(v) => onStepChange(v as AggregationStep)}>
                 <SelectTrigger className="h-8 px-2 text-xs w-auto" aria-label={t('chart:step')}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {STEPS.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {t(`chart:step${cap(s)}`)}
-                    </SelectItem>
-                  ))}
+                  <SelectGroup>
+                    {STEPS.map((s) => (
+                      <SelectItem key={s} value={s} disabled={chartStep(s, range) !== s}>
+                        {t(`chart:step${cap(s)}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 </SelectContent>
               </Select>
             )}
@@ -485,48 +522,74 @@ export function ChartWidget({
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {PRESETS.map((p) => (
-                  <SelectItem key={p} value={p}>
-                    {t(`dashboard:range.${p}`)}
-                  </SelectItem>
-                ))}
+                <SelectGroup>
+                  {PRESETS.map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {t(`dashboard:range.${p}`)}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
               </SelectContent>
             </Select>
             {config.timeRange.preset === 'custom' ? (
-              <>
-                <DatePicker
-                  value={draftFrom}
-                  onChange={setDraftFrom}
-                  aria-label={t('common:from')}
-                  labels={{ openCalendar: t('common:openCalendar') }}
-                  locale={dateFnsLocale(locale)}
-                  className="h-8 w-[130px]"
-                  inputClassName="text-xs"
-                />
-                <span className="text-muted-foreground">—</span>
-                <DatePicker
-                  value={draftTo}
-                  onChange={setDraftTo}
-                  aria-label={t('common:to')}
-                  labels={{ openCalendar: t('common:openCalendar') }}
-                  locale={dateFnsLocale(locale)}
-                  className="h-8 w-[130px]"
-                  inputClassName="text-xs"
-                />
-                <Button
-                  size="sm"
-                  className="h-8 px-3 shrink-0"
-                  onClick={applyCustomRange}
-                  disabled={!draftFrom || !draftTo}
-                  aria-label={t('common:apply')}
-                >
-                  <Check className="size-3.5 mr-1" />
-                  {t('common:apply')}
-                </Button>
-              </>
+              <Popover open={rangeOpen} onOpenChange={setRangeOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={t('common:openCalendar')}
+                    title={`${range.from} — ${range.to}`}
+                    className="px-2"
+                  >
+                    <CalendarRange />
+                    <span className="hidden tabular-nums @sm:inline">
+                      {range.from} — {range.to}
+                    </span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="flex w-72 flex-col gap-3">
+                  <DatePicker
+                    value={draftFrom}
+                    onChange={setDraftFrom}
+                    aria-label={t('common:from')}
+                    labels={{ openCalendar: t('common:openCalendar') }}
+                    locale={dateFnsLocale(locale)}
+                    className="h-8 w-full"
+                    inputClassName="text-xs"
+                  />
+                  <DatePicker
+                    value={draftTo}
+                    onChange={setDraftTo}
+                    aria-label={t('common:to')}
+                    labels={{ openCalendar: t('common:openCalendar') }}
+                    locale={dateFnsLocale(locale)}
+                    className="h-8 w-full"
+                    inputClassName="text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    className="h-8 px-3 shrink-0"
+                    onClick={applyCustomRange}
+                    disabled={!draftFrom || !draftTo || draftFrom > draftTo}
+                    aria-label={t('common:apply')}
+                  >
+                    <Check className="size-3.5 mr-1" />
+                    {t('common:apply')}
+                  </Button>
+                </PopoverContent>
+              </Popover>
             ) : (
-              <span className="ml-auto tabular-nums">
-                {range.from} — {range.to}
+              <span className="ml-auto hidden tabular-nums @md:inline">
+                {range.from.includes('T') ? (
+                  <>
+                    {makeTickFormatter('minute', locale)(range.from)} —{' '}
+                    {makeTickFormatter('minute', locale)(range.to)} UTC
+                  </>
+                ) : (
+                  <>
+                    {range.from} — {range.to}
+                  </>
+                )}
               </span>
             )}
           </div>
@@ -541,48 +604,91 @@ export function ChartWidget({
           </Alert>
         )}
 
-        {/* Body */}
-        {isLoading ? (
-          <Skeleton className={`${heightClass} w-full rounded-md`} />
-        ) : isError ? (
-          <div
-            className={`flex items-center justify-center text-sm text-muted-foreground ${heightClass}`}
-          >
-            {t('chart:loadError')}
-          </div>
-        ) : unsupported ? (
-          <div
-            className={`flex items-center justify-center text-center text-sm text-muted-foreground px-4 ${heightClass}`}
-          >
-            {t('dashboard:widget.unsupported')}
-          </div>
-        ) : isKpi ? (
-          <KpiBody
-            data={data}
-            transform={config.transform}
-            formatNumber={valueFormatter}
-            labels={kpiLabels(t)}
-          />
-        ) : (
-          <TimeSeriesChart
-            series={chartSeries}
-            height={320}
-            visualisation={config.visualisation === 'kpi' ? undefined : config.visualisation}
-            tickFormatter={makeTickFormatter(renderStep, locale)}
-            labelFormatter={makeLabelFormatter(renderStep, locale)}
-            valueFormatter={valueFormatter}
-            axisValueFormatter={axisValueFormatter}
-            locale={locale}
-            labels={{
-              noData: t('chart:noData'),
-              showAll: t('dashboard:widget.showAll'),
-              hideAll: t('dashboard:widget.hideAll'),
-            }}
-          />
-        )}
-
+        <div
+          className={cn(
+            fill && 'min-h-24 flex-1',
+            !fill && config.visualisation === 'stat' && 'h-40',
+            !fill && config.visualisation === 'heatmap' && 'h-64',
+            !fill &&
+              (config.visualisation === 'statusHistory' ||
+                config.visualisation === 'stateTimeline') &&
+              (chartSeries.length > 1 ? 'h-60' : 'h-32'),
+            !fill &&
+              (config.visualisation === 'gauge' || config.visualisation === 'barGauge') &&
+              'h-52',
+          )}
+        >
+          {isLoading ? (
+            <Skeleton className={`${heightClass} w-full rounded-md`} />
+          ) : isError ? (
+            <div
+              className={`flex items-center justify-center text-sm text-muted-foreground ${heightClass}`}
+            >
+              {t('chart:loadError')}
+            </div>
+          ) : unsupported ? (
+            <div
+              className={`flex items-center justify-center text-center text-sm text-muted-foreground px-4 ${heightClass}`}
+            >
+              {t('dashboard:widget.unsupported')}
+            </div>
+          ) : isHistory(config.visualisation) ? (
+            <HistoryPanel
+              kind={config.visualisation}
+              booleanChecks={
+                ['first', 'last', 'min', 'max'].includes(config.metric) &&
+                !config.transform.length &&
+                resourceConfig?.properties.some(
+                  (p) => p.path === config.field && p.type === 'boolean',
+                )
+              }
+              series={chartSeries}
+              format={valueFormatter}
+              tick={makeTickFormatter(renderStep, locale)}
+              label={makeLabelFormatter(renderStep, locale)}
+              thresholds={config.thresholds}
+              range={range}
+            />
+          ) : config.visualisation === 'stat' ||
+            config.visualisation === 'gauge' ||
+            config.visualisation === 'barGauge' ? (
+            <MetricPanel
+              kind={config.visualisation}
+              series={chartSeries}
+              format={valueFormatter}
+              formatDate={makeLabelFormatter(renderStep, locale)}
+              scale={config.scale}
+              thresholds={config.thresholds}
+            />
+          ) : config.visualisation === 'kpi' ? (
+            <KpiBody
+              data={data}
+              transform={config.transform}
+              formatNumber={valueFormatter}
+              labels={kpiLabels(t)}
+              thresholds={config.thresholds}
+            />
+          ) : (
+            <TimeSeriesChart
+              series={chartSeries}
+              thresholds={config.thresholds?.steps}
+              height={fill ? 'fill' : 320}
+              visualisation={config.visualisation}
+              tickFormatter={makeTickFormatter(renderStep, locale)}
+              labelFormatter={makeLabelFormatter(renderStep, locale)}
+              valueFormatter={valueFormatter}
+              axisValueFormatter={axisValueFormatter}
+              locale={locale}
+              labels={{
+                noData: t('chart:noData'),
+                showAll: t('dashboard:widget.showAll'),
+                hideAll: t('dashboard:widget.hideAll'),
+              }}
+            />
+          )}
+        </div>
         {/* Captured SQL — only when the user toggled and server returned it. */}
-        {data?.sql && showSql && (
+        {!editingLayout && data?.sql && showSql && (
           <div className="relative">
             <Button
               variant="ghost"
@@ -672,7 +778,7 @@ function QuickFilterInput({
 }
 
 /**
- * Zero-fill every series across the resolved date range and re-tag each
+ * Align every series across the resolved date range and re-tag each
  * with its display label (so legend shows "Total" / "Other" / actual
  * groupBy values rather than the wire-format internal keys).
  */
@@ -681,12 +787,14 @@ function prepareSeries(
   range: { from: string; to: string },
   step: AggregationStep,
   labelFor: (key: string) => string,
-): { key: string; label: string; points: { date: string; value: number }[] }[] {
+  missing: NonNullable<ChartDef['missingValues']>,
+) {
   const filled = fillTimeSeries(
     series.map((s) => ({ key: s.key, points: s.points })),
     range.from,
     range.to,
-    step as Exclude<AggregationStep, 'all'> | 'all',
+    step,
+    missing,
   )
   return filled.map((s) => ({
     key: s.key,
@@ -696,6 +804,7 @@ function prepareSeries(
 }
 
 interface KpiBodyProps {
+  thresholds?: ChartDef['thresholds']
   data:
     | { series: ReadonlyArray<TimeSeriesSeries>; previous?: ReadonlyArray<TimeSeriesSeries> }
     | undefined
@@ -712,12 +821,28 @@ interface KpiBodyProps {
 
 /** KPI mode summarises the single-bucket response to one scalar. The value
  *  transform applies to both windows so the delta stays consistent. */
-function KpiBody({ data, transform, formatNumber, labels }: KpiBodyProps): React.ReactElement {
+function KpiBody({
+  data,
+  transform,
+  formatNumber,
+  labels,
+  thresholds,
+}: KpiBodyProps): React.ReactElement {
   const raw = sumAll(data?.series)
   const rawPrev = sumAll(data?.previous)
   const value = raw == null ? raw : applyTransform(raw, transform)
   const prev = rawPrev == null ? rawPrev : applyTransform(rawPrev, transform)
-  return <KpiCard value={value} previousValue={prev} formatNumber={formatNumber} labels={labels} />
+  return (
+    <KpiCard
+      valueColor={
+        thresholds && value != null ? thresholdColor(value, thresholds, thresholds.base) : undefined
+      }
+      value={value}
+      previousValue={prev}
+      formatNumber={formatNumber}
+      labels={labels}
+    />
+  )
 }
 
 function sumAll(series: ReadonlyArray<TimeSeriesSeries> | undefined): number | null {

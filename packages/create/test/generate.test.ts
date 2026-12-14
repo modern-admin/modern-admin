@@ -56,6 +56,16 @@ describe('listPrismaModels', () => {
 })
 
 describe('appendPrismaModels', () => {
+  test('rollup native types use the PostgreSQL datasource name and remain portable elsewhere', () => {
+    const fragment =
+      'model MaAnalyticsRollup {\n  id String @id @db.Uuid\n  computedAt DateTime @db.Timestamptz(3)\n}'
+    const pg = appendPrismaModels('datasource main { provider = "postgresql" }', fragment)
+    expect(pg.output).toContain('@main.Uuid')
+    expect(pg.output).toContain('@main.Timestamptz(3)')
+    const sqlite = appendPrismaModels('datasource db { provider = "sqlite" }', fragment)
+    expect(sqlite.output).not.toContain('@db.')
+  })
+
   test('appends only models missing from the host schema', () => {
     const host = `model MaRole {\n  id String @id\n}\n`
     const { output, added, skipped } = appendPrismaModels(host, CANONICAL)

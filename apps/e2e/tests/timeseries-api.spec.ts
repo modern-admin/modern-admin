@@ -41,6 +41,31 @@ interface TimeSeriesResponse {
   supported: boolean
 }
 
+test('a repeated weekly chart reads only completed rollups including the comparison range', async ({
+  request,
+}) => {
+  const data = {
+    resource: 'posts',
+    dateField: 'publishedAt',
+    step: 'week',
+    metric: 'count',
+    comparePrevious: true,
+    from: '2024-04-01T00:00:00.000Z',
+    to: '2024-06-29T23:59:59.999Z',
+  }
+  const read = async () => {
+    const res = await request.post(adminApi('/timeseries'), { data })
+    expect(res.ok(), await res.text()).toBeTruthy()
+    return res.json()
+  }
+  const first = await read()
+  expect(first.series.length).toBeGreaterThan(0)
+  const warm = await read()
+  expect(warm.series).toEqual(first.series)
+  expect(warm.previous).toEqual(first.previous)
+  expect(warm.rollup).toMatchObject({ cached: 180, computed: 0 })
+})
+
 interface CategoryRow {
   id: string
   title: string
@@ -193,4 +218,40 @@ test.describe('Time-series / chart breakdown — titleProperty label resolution'
       expect(body.resolvedLabels).toBeUndefined()
     }
   })
+})
+
+test('monitoring metrics over raw samples and subday buckets', async ({ request }) => {
+  const measure = async (metric: string, options: Record<string, string> = {}) => {
+    const res = await request.post(adminApi('/timeseries'), {
+      data: {
+        resource: 'posts',
+        dateField: 'publishedAt',
+        step: 'all',
+        field: 'viewsCount',
+        metric,
+        from: '2024-01-01T00:00:00.000Z',
+        to: '2024-12-31T23:59:59.999Z',
+        ...options,
+      },
+    })
+    expect(res.ok(), await res.text()).toBeTruthy()
+    const { series } = await res.json()
+    expect(series.length).toBeGreaterThan(0)
+    return series[0].points as { date: string; value: number }[]
+  }
+  const value = async (metric: string) => (await measure(metric))[0]!.value
+  expect(await value('delta')).toBe((await value('last')) - (await value('first')))
+  expect(Number.isFinite(await value('rate'))).toBe(true)
+  expect(await value('p99')).toBeGreaterThanOrEqual(await value('p95'))
+  const available = (await measure('avg', { field: 'published' }))[0]!.value
+  expect(available).toBeGreaterThanOrEqual(0)
+  expect(available).toBeLessThanOrEqual(1)
+  for (const metric of ['avg', 'last', 'p95']) {
+    const points = await measure(metric, {
+      step: 'hour',
+      to: '2024-06-01T23:59:59.999Z',
+      groupBy: 'categoryId',
+    })
+    expect(points[0]!.date).toMatch(/T\d\d:00:00\.000Z$/)
+  }
 })

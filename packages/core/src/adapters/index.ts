@@ -10,7 +10,14 @@ export {
 } from './filter-coerce.js'
 export {
   buildDisplaySql,
+  groupedTimeSeriesSql,
+  epochMillisSql,
+  subdayBucketSql,
+  subdayMillis,
+  isSampleMetric,
+  sampleSeriesSql,
   isoDate,
+  previousTimeSeriesWindow,
   stringifyKey,
   sumValues,
   toDate,

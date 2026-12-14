@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test'
+import { Database } from 'bun:sqlite'
+import { drizzle } from 'drizzle-orm/bun-sqlite'
+import { integer, sqliteTable, text as sqliteText } from 'drizzle-orm/sqlite-core'
 import { bigint as pgBigint, pgTable, text } from 'drizzle-orm/pg-core'
 import { Filter } from '@modern-admin/core'
 import { DrizzleResource } from '../src/resource.js'
@@ -348,6 +351,59 @@ describe('DrizzleResource.aggregateTimeSeries', () => {
     to: new Date('2026-01-31T00:00:00Z'),
   }
 
+  it('aggregates an entire SQLite window and merges the tail using the original weights', async () => {
+    using sqlite = new Database(':memory:')
+    const table = sqliteTable('events', {
+      id: integer('id').primaryKey(),
+      createdAt: integer('created_at', { mode: 'timestamp_ms' }),
+      category: sqliteText('category'),
+      amount: integer('amount'),
+    })
+    sqlite.run(
+      'CREATE TABLE events (id INTEGER PRIMARY KEY, created_at INTEGER, category TEXT, amount INTEGER)',
+    )
+    sqlite.run(`INSERT INTO events (created_at,category,amount) VALUES
+      (1,'a',100), (2,'b',10), (3,'c',2), (4,'c',3), (5,'c',NULL)`)
+    const resource = new DrizzleResource({
+      client: drizzle(sqlite),
+      table,
+      tableKey: 'events',
+      dialect: 'sqlite',
+    })
+    const rows = await resource.aggregateRollup({
+      dateField: 'createdAt',
+      grain: 'hour',
+      dimensions: ['category'],
+      field: 'amount',
+      from: new Date(0),
+      until: new Date(6),
+      filters: {},
+      limit: 10,
+    })
+    expect(rows?.find((r) => r.dimensions[0] === 'c')).toEqual({
+      bucket: '1970-01-01T00',
+      dimensions: ['c'],
+      count: 3,
+      nonNullCount: 2,
+      sum: 5,
+      min: 2,
+      max: 3,
+    })
+    const result = await resource.aggregateTimeSeries(new Filter({}, resource), {
+      ...tsQuery,
+      from: new Date(0),
+      to: new Date(1000),
+      groupBy: 'category',
+      metric: 'avg',
+      field: 'amount',
+      topN: 1,
+    })
+    expect(result.series).toEqual([
+      { key: 'a', points: [{ date: '1969-12-29', value: 100 }] },
+      { key: '__other__', points: [{ date: '1969-12-29', value: 5 }] },
+    ])
+  })
+
   it('maps SQL bucket values to canonical YYYY-MM-DD keys', async () => {
     const { resource } = makeResource({
       selectRows: [
@@ -398,4 +454,54 @@ describe('DrizzleResource.aggregateTimeSeries', () => {
     const total = result.series.find((s) => s.key === '__total__')!
     expect(total.points).toEqual([{ date: '2026-01-12', value: 1 }])
   })
+})
+
+it('preserves boolean group keys across rollups and aggregates probes in five-minute UTC buckets', async () => {
+  using sqlite = new Database(':memory:')
+  const table = sqliteTable('checks', {
+    id: integer('id').primaryKey(),
+    at: integer('at', { mode: 'timestamp_ms' }),
+    ok: integer('ok', { mode: 'boolean' }),
+    battery: integer('battery'),
+  })
+  sqlite.run(
+    'CREATE TABLE checks (id INTEGER PRIMARY KEY, at INTEGER, ok INTEGER, battery INTEGER)',
+  )
+  sqlite.run('INSERT INTO checks VALUES (1,1000,1,80),(2,11000,0,75),(3,310000,1,70)')
+  const resource = new DrizzleResource({
+    client: drizzle(sqlite),
+    table,
+    tableKey: 'checks',
+    dialect: 'sqlite',
+  })
+  const query = { dateField: 'at', step: '5m' as const, from: new Date(0), to: new Date(600000) }
+  const filter = new Filter({}, resource)
+  const rollup = await resource.aggregateRollup({
+    dateField: 'at',
+    dimensions: ['ok'],
+    filters: {},
+    grain: 'day',
+    from: query.from,
+    until: query.to,
+    limit: 10,
+  })
+  const keys = ['false', 'true']
+  expect(rollup?.map((row) => row.dimensions[0]).sort()).toEqual(keys)
+  for (const metric of ['count', 'last'] as const) {
+    const direct = await resource.aggregateTimeSeries(filter, {
+      ...query,
+      metric,
+      groupBy: 'ok',
+      ...(metric === 'last' ? { field: 'battery' } : {}),
+    })
+    expect(direct.series.map((series) => series.key).sort()).toEqual(keys)
+  }
+  const avg = await resource.aggregateTimeSeries(filter, { ...query, metric: 'avg', field: 'ok' })
+  expect(avg.series[0]!.points.map((p) => p.value)).toEqual([0.5, 1])
+  const rate = await resource.aggregateTimeSeries(filter, {
+    ...query,
+    metric: 'rate',
+    field: 'battery',
+  })
+  expect(rate.series[0]!.points).toEqual([{ date: '1970-01-01T00:00:00.000Z', value: -0.5 }])
 })

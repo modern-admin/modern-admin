@@ -11,6 +11,7 @@ import {
   LineChart,
   Pie,
   PieChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -183,6 +184,7 @@ export interface KpiCardLabels {
 }
 
 export interface KpiCardProps {
+  valueColor?: string
   /** Aggregated value over the current window. */
   value: number | null | undefined
   /** Aggregated value over the equal-length previous window. */
@@ -207,6 +209,7 @@ const fillTemplate = (tpl: string, value: string, percent: string): string =>
  * `{value}` / `{percent}` placeholders which are substituted at render time.
  */
 export function KpiCard({
+  valueColor,
   value,
   previousValue,
   formatNumber = defaultFormat,
@@ -257,7 +260,12 @@ export function KpiCard({
 
   return (
     <div className={cn('flex h-32 flex-col justify-center px-1', className)}>
-      <div className="text-3xl font-semibold tabular-nums sm:text-4xl">{formatNumber(value)}</div>
+      <div
+        style={{ color: valueColor }}
+        className="text-3xl font-semibold tabular-nums sm:text-4xl"
+      >
+        {formatNumber(value)}
+      </div>
       {hasPrev && (
         <div className={cn('mt-2 text-xs sm:text-sm', tone)}>
           <span className="tabular-nums">
@@ -281,10 +289,10 @@ export interface TimeSeriesChartSeries {
   label: string
   /**
    * Aligned points — every series MUST share the same `date` axis
-   * (zero-filled upstream). `sourceDate` marks re-plotted points (previous-
+   * (null values mark gaps). `sourceDate` marks re-plotted points (previous-
    * period overlay); the tooltip then shows the real date next to the label.
    */
-  points: ReadonlyArray<{ date: string; value: number; sourceDate?: string }>
+  points: ReadonlyArray<{ date: string; value: number | null; sourceDate?: string }>
   /** Explicit color — overrides the palette slot for this series' index. */
   color?: string
   /** Dashed muted overlay (previous-period style). Rendered as a line, kept out of the legend. */
@@ -305,11 +313,13 @@ export interface TimeSeriesChartLabels {
 export type TimeSeriesChartVisualisation = 'area' | 'line' | 'bar'
 
 export interface TimeSeriesChartProps {
+  thresholds?: ReadonlyArray<{ from: number; color: string }>
   series: ReadonlyArray<TimeSeriesChartSeries>
-  height?: number
-  /** ISO `YYYY-MM-DD` → short axis tick (e.g. `01.05`). */
+  /** Fill a resizable parent, reserving room for the legend. */
+  height?: number | 'fill'
+  /** ISO date or instant → short axis tick (e.g. `01.05`). */
   tickFormatter?: (iso: string) => string
-  /** ISO `YYYY-MM-DD` → tooltip header (e.g. `01 May 2024`). */
+  /** ISO date or instant → tooltip header (e.g. `01 May 2024`). */
   labelFormatter?: (iso: string) => string
   /** Tooltip number formatting (also Y-axis fallback). */
   valueFormatter?: (value: number) => string
@@ -403,10 +413,11 @@ const compactAxisFormat = (locale?: string): ((n: number) => string) => {
  * The chart adapts to its measured width: fewer X ticks and a capped
  * height on narrow containers so mobile keeps the desktop look.
  *
- * Pure presentation — i18n-unaware. Caller supplies pre-aligned, zero-
- * filled `series` plus locale-aware tick/label/value formatters.
+ * Pure presentation — i18n-unaware. Caller supplies pre-aligned
+ * `series` plus locale-aware tick/label/value formatters.
  */
 export function TimeSeriesChart({
+  thresholds,
   series,
   height = 320,
   tickFormatter,
@@ -431,10 +442,10 @@ export function TimeSeriesChart({
     const dates = Array.from(new Set(series.flatMap((s) => s.points.map((p) => p.date)))).sort()
     const maps = series.map((s) => new Map(s.points.map((p) => [p.date, p] as const)))
     const rows = dates.map((date) => {
-      const row: Record<string, string | number> = { date }
+      const row: Record<string, string | number | null> = { date }
       series.forEach((s, i) => {
         const p = maps[i]!.get(date)
-        row[s.key] = p?.value ?? 0
+        row[s.key] = p?.value ?? null
         if (p?.sourceDate) row[`${s.key}__src`] = p.sourceDate
       })
       return row
@@ -459,7 +470,7 @@ export function TimeSeriesChart({
     return (
       <div
         className={cn('flex items-center justify-center text-sm text-muted-foreground', className)}
-        style={{ height }}
+        style={{ height: height === 'fill' ? '100%' : height }}
       >
         {labels?.noData ?? 'No data'}
       </div>
@@ -489,7 +500,7 @@ export function TimeSeriesChart({
   // containers (mobile) so the chart keeps the desktop aspect and stays
   // readable instead of stretching tall with overlapping labels.
   const narrow = width !== null && width < 480
-  const effectiveHeight = narrow ? Math.min(height, 230) : height
+  const effectiveHeight = height === 'fill' ? '100%' : narrow ? Math.min(height, 230) : height
   const minTickGap = width !== null && width < 440 ? 40 : 24
   // Keep the background grid clearly readable on desktop but render it with a
   // thinner, fainter stroke on narrow (mobile) widths so it doesn't turn into
@@ -529,8 +540,13 @@ export function TimeSeriesChart({
   }
 
   return (
-    <div className={cn('w-full', className)}>
-      <div className="[&_*:focus]:outline-none [&_*:focus-visible]:outline-none">
+    <div className={cn('w-full', height === 'fill' && 'flex h-full flex-col', className)}>
+      <div
+        className={cn(
+          '[&_*:focus]:outline-none [&_*:focus-visible]:outline-none',
+          height === 'fill' && 'min-h-20 flex-1',
+        )}
+      >
         <ResponsiveContainer
           width="100%"
           height={effectiveHeight}
@@ -577,7 +593,7 @@ export function TimeSeriesChart({
               tickLine={false}
               axisLine={false}
               tickFormatter={(v) => formatAxisValue(Number(v))}
-              allowDecimals={false}
+              allowDecimals
             />
             <Tooltip
               contentStyle={TOOLTIP_STYLE}
@@ -598,6 +614,9 @@ export function TimeSeriesChart({
                 return [formatValue(value as number | string), displayName]
               }}
             />
+            {thresholds?.map(({ from, color }) => (
+              <ReferenceLine key={from} y={from} stroke={color} strokeDasharray="4 3" />
+            ))}
             {series.map((s) => {
               const color = colorByKey.get(s.key)
               if (s.dashed) {
@@ -611,7 +630,11 @@ export function TimeSeriesChart({
                     strokeWidth={1.5}
                     strokeDasharray="6 5"
                     strokeOpacity={isDimmed(s) ? 0.15 : 0.55}
-                    dot={false}
+                    dot={
+                      s.points.some((p) => p.value === null) || s.points.length === 1
+                        ? { r: 2 }
+                        : false
+                    }
                     activeDot={{ r: 3 }}
                     legendType="none"
                     hide={isHidden(s)}
@@ -630,7 +653,11 @@ export function TimeSeriesChart({
                     stroke={color}
                     strokeWidth={2}
                     strokeOpacity={isDimmed(s) ? 0.2 : 1}
-                    dot={false}
+                    dot={
+                      s.points.some((p) => p.value === null) || s.points.length === 1
+                        ? { r: 2 }
+                        : false
+                    }
                     activeDot={{ r: 4 }}
                     hide={isHidden(s)}
                     isAnimationActive={animateChart}
@@ -665,7 +692,11 @@ export function TimeSeriesChart({
                   strokeOpacity={isDimmed(s) ? 0.2 : 1}
                   fill={color}
                   fillOpacity={isDimmed(s) ? 0.08 : 0.25}
-                  dot={false}
+                  dot={
+                    s.points.some((p) => p.value === null) || s.points.length === 1
+                      ? { r: 2 }
+                      : false
+                  }
                   activeDot={{ r: 4 }}
                   hide={isHidden(s)}
                   isAnimationActive={animateChart}

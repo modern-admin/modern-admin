@@ -517,3 +517,28 @@ model MaCache {
   @@index([expiresAt])
   @@map("ma_cache")
 }
+
+model MaAnalyticsState {
+  id       String @id @db.Uuid
+  resource String @unique
+  version  String @db.Uuid
+
+  @@map("ma_analytics_state")
+}
+
+model MaAnalyticsRollup {
+  id             String   @id @db.Uuid
+  resource       String
+  dateField      String   @map("date_field")
+  definitionHash String   @map("definition_hash")
+  scopeHash      String   @map("scope_hash")
+  grain          String
+  bucketStart    DateTime @map("bucket_start") @db.Timestamptz(3)
+  computedAt     DateTime @map("computed_at") @db.Timestamptz(3)
+  groups         Json
+
+  @@unique([resource, definitionHash, scopeHash, grain, bucketStart])
+  @@index([resource, bucketStart])
+  @@index([resource, computedAt])
+  @@map("ma_analytics_rollup")
+}

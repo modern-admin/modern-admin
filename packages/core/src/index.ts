@@ -32,7 +32,14 @@ export {
   BaseRecord,
   buildDisplaySql,
   coerceScalar,
+  groupedTimeSeriesSql,
+  epochMillisSql,
+  subdayBucketSql,
+  subdayMillis,
+  isSampleMetric,
+  sampleSeriesSql,
   isoDate,
+  previousTimeSeriesWindow,
   isRangeValue,
   parseBetween,
   stringifyKey,
@@ -256,7 +263,17 @@ export {
   aggregationOpZ,
   aggregationStepZ,
   timeRangePresetZ,
+  rollingRanges,
+  refreshSecondsZ,
+  missingValuesZ,
+  chartThresholdsZ,
+  type ChartThresholds,
   timeRangeZ,
+  DASHBOARD_GRID,
+  chartLayoutZ,
+  gaugeScaleZ,
+  usesWholeRange,
+  type ChartLayout,
   chartWidthZ,
   chartTransformStepZ,
   chartFormatZ,
@@ -287,6 +304,8 @@ export {
 // adapters live in `@modern-admin/system-prisma` and
 // `@modern-admin/system-drizzle`.
 export * from './system'
+export * from './analytics/rollup.js'
+export * from './analytics/service.js'
 
 // Diff utilities — shared between feature-history (server-side, snapshot
 // computation) and the React revisions UI (client-side, side-by-side view).

@@ -27,6 +27,7 @@ const slugify = (text: string): string =>
 
 @AdminResource({
   source: () => adminSource('posts'),
+  analytics: { rollups: true },
   navigation: { icon: 'FileText', group: 'Content' },
   relatedResources: [{ resourceId: 'comments', foreignKey: 'postId' }],
   properties: {
@@ -107,6 +108,7 @@ export class PostsAdminController extends AdminController<PostRow> {
   @Action({
     actionType: 'record',
     name: 'publish',
+    invalidates: true,
     component: null,
     isVisible: (core) => core.record?.params.published !== true,
     custom: { icon: 'Send', label: 'Publish' },
@@ -123,6 +125,7 @@ export class PostsAdminController extends AdminController<PostRow> {
   @Action({
     actionType: 'record',
     name: 'unpublish',
+    invalidates: true,
     component: null,
     isVisible: (core) => core.record?.params.published === true,
     custom: { icon: 'EyeOff', label: 'Unpublish' },
@@ -139,6 +142,7 @@ export class PostsAdminController extends AdminController<PostRow> {
   @Action({
     actionType: 'bulk',
     name: 'publishMany',
+    invalidates: true,
     component: null,
     custom: { icon: 'Send', label: 'Publish selected' },
   })

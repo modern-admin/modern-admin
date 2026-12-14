@@ -16,6 +16,7 @@ import {
   type CurrentAdmin,
   type DashboardBlob,
 } from '@modern-admin/core'
+import { AnalyticsScheduler } from './analytics-scheduler.js'
 import { MODERN_ADMIN_OPTIONS } from './tokens.js'
 import { ModernAdminAuthGuard } from './auth.guard.js'
 import type { ModernAdminModuleOptions } from './module.js'
@@ -40,6 +41,7 @@ export class DashboardController {
     @Optional()
     @Inject(MODERN_ADMIN_OPTIONS)
     private readonly options?: ModernAdminModuleOptions,
+    @Optional() @Inject(AnalyticsScheduler) private readonly analytics?: AnalyticsScheduler,
   ) {}
 
   @ApiOperation({
@@ -67,6 +69,7 @@ export class DashboardController {
     const parsed = dashboardBlobZ.safeParse(body)
     if (!parsed.success) return { ok: false }
     await store.set('global', null, 'dashboard:v1', parsed.data)
+    this.analytics?.dashboardSaved(parsed.data.charts)
     return { ok: true }
   }
 

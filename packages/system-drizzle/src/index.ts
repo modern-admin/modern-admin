@@ -19,6 +19,8 @@
 // project, edit table names, and pass the customised table objects in
 // `setupDrizzleSystem(db, customTables)`.
 
+import { DrizzleAnalyticsRollupStore } from './stores/analytics-rollup-store.js'
+export { DrizzleAnalyticsRollupStore }
 import type { ISystemStores } from '@modern-admin/core'
 import { DrizzleLogStore } from './stores/log-store.js'
 import { DrizzleWebhookStore } from './stores/webhook-store.js'
@@ -34,6 +36,7 @@ export interface DrizzleSystem extends ISystemStores {
   configStore: DrizzleConfigStore
   historyStore: DrizzleHistoryStore
   aiTaskStore: DrizzleAiTaskStore
+  analyticsRollupStore?: DrizzleAnalyticsRollupStore
   cacheStore: DrizzleCacheStore
 }
 
@@ -43,7 +46,11 @@ export interface DrizzleSystem extends ISystemStores {
  * thin store classes.
  */
 export function setupDrizzleSystem(db: DrizzleLike, tables: SystemTables): DrizzleSystem {
+  const { maAnalyticsRollup: rows, maAnalyticsState: state } = tables
   return {
+    ...(rows && state && db.transaction
+      ? { analyticsRollupStore: new DrizzleAnalyticsRollupStore(db, rows, state) }
+      : {}),
     logStore: new DrizzleLogStore(db, tables.maLog),
     webhookStore: new DrizzleWebhookStore(db, tables.maWebhook, tables.maWebhookDelivery),
     configStore: new DrizzleConfigStore(db, tables.maConfig),

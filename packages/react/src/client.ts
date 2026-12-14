@@ -3,6 +3,8 @@
 // us retry/dedup/caching anyway.
 
 import type {
+  AggregationOpName,
+  AggregationStep,
   DashboardBlob,
   FilterMap,
   MediaGenerationCatalogModel,
@@ -1105,8 +1107,8 @@ const toIsoDateTime = (value: string, edge: 'start' | 'end'): string => {
   return Number.isNaN(date.getTime()) ? value : date.toISOString()
 }
 
-export type TimeSeriesMetric = 'count' | 'sum' | 'avg' | 'min' | 'max'
-export type TimeSeriesStep = 'day' | 'week' | 'month' | 'year' | 'all'
+export type TimeSeriesMetric = AggregationOpName
+export type TimeSeriesStep = AggregationStep
 
 export interface TimeSeriesQuery {
   resource: string
@@ -1136,7 +1138,7 @@ export interface TimeSeriesQuery {
 }
 
 export interface TimeSeriesPoint {
-  /** ISO date `YYYY-MM-DD`. */
+  /** UTC ISO instant for sub-day steps, otherwise YYYY-MM-DD. */
   date: string
   value: number
 }
@@ -1162,6 +1164,7 @@ export interface TimeSeriesResponse {
    * series reflect only a capped subset of rows — the chart is partial.
    */
   truncated?: boolean
+  rollup?: { cached: number; computed: number; refreshedAt?: string }
 }
 
 export type HistoryOp = 'create' | 'update' | 'delete'

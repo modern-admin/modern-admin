@@ -8,22 +8,98 @@
 import { z } from 'zod'
 import { filterMapZ } from '../filter/filter.js'
 
-// Pie removed in Phase 10 — time-series first means category-only charts
-// don't fit the model.
-export const chartVisualisationZ = z.enum(['kpi', 'line', 'area', 'bar'])
+export const chartVisualisationZ = z.enum([
+  'kpi',
+  'line',
+  'area',
+  'bar',
+  'stat',
+  'gauge',
+  'barGauge',
+  'statusHistory',
+  'stateTimeline',
+  'heatmap',
+])
 export type ChartVisualisation = z.infer<typeof chartVisualisationZ>
 
-export const aggregationOpZ = z.enum(['count', 'sum', 'avg', 'min', 'max'])
+export const aggregationOpZ = z.enum([
+  'count',
+  'sum',
+  'avg',
+  'min',
+  'max',
+  'first',
+  'last',
+  'delta',
+  'rate',
+  'p95',
+  'p99',
+])
 export type AggregationOpName = z.infer<typeof aggregationOpZ>
 
-// `'all'` collapses the whole window into one bucket (KPI mode).
-export const aggregationStepZ = z.enum(['day', 'week', 'month', 'year', 'all'])
+// `'all'` collapses the whole window into one bucket for a KPI or gauge.
+export const aggregationStepZ = z.enum([
+  'second',
+  'minute',
+  '5m',
+  '15m',
+  'hour',
+  'day',
+  'week',
+  'month',
+  'year',
+  'all',
+])
 export type AggregationStep = z.infer<typeof aggregationStepZ>
 
-export const timeRangePresetZ = z.enum(['7d', '30d', '90d', '1y', 'all', 'custom'])
+export const rollingRanges = {
+  '1m': 60,
+  '15m': 900,
+  '1h': 3600,
+  '6h': 21600,
+  '24h': 86400,
+} as const
+export const timeRangePresetZ = z.enum([
+  '1m',
+  '15m',
+  '1h',
+  '6h',
+  '24h',
+  '7d',
+  '30d',
+  '90d',
+  '1y',
+  'all',
+  'custom',
+])
 export type TimeRangePreset = z.infer<typeof timeRangePresetZ>
 
-/** Tile width on the dashboard grid. `'half'` = 1 of 2 columns at md+, `'full'` = full row. */
+export function usesWholeRange(kind: ChartVisualisation): boolean {
+  return kind === 'kpi' || kind === 'gauge' || kind === 'barGauge'
+}
+
+export const DASHBOARD_GRID = {
+  columns: 12,
+  minWidth: 3,
+  minHeight: 4,
+  maxHeight: 32,
+  maxY: 10000,
+} as const
+export const chartLayoutZ = z
+  .object({
+    x: z.int().min(0).lt(DASHBOARD_GRID.columns),
+    y: z.int().min(0).max(DASHBOARD_GRID.maxY),
+    w: z.int().min(DASHBOARD_GRID.minWidth).max(DASHBOARD_GRID.columns),
+    h: z.int().min(DASHBOARD_GRID.minHeight).max(DASHBOARD_GRID.maxHeight),
+  })
+  .refine((rect) => rect.x + rect.w <= DASHBOARD_GRID.columns)
+export type ChartLayout = z.infer<typeof chartLayoutZ>
+
+export const gaugeScaleZ = z
+  .object({ min: z.number(), max: z.number() })
+  .refine((scale) => scale.max > scale.min)
+
+/** Legacy width hint for charts without a saved grid position. */
 export const chartWidthZ = z.enum(['half', 'full'])
 export type ChartWidth = z.infer<typeof chartWidthZ>
 
@@ -32,7 +108,7 @@ export type ChartWidth = z.infer<typeof chartWidthZ>
  * render time so cards always reflect "now" without re-saving.
  */
 export const timeRangeZ = z.discriminatedUnion('preset', [
-  z.object({ preset: z.enum(['7d', '30d', '90d', '1y', 'all']) }),
+  z.object({ preset: timeRangePresetZ.exclude(['custom']) }),
   z.object({
     preset: z.literal('custom'),
     from: z.iso.date(),
@@ -58,7 +134,7 @@ export type ChartTransformStep = z.infer<typeof chartTransformStepZ>
  * abbreviates large values (12.5k / 1.2M).
  */
 export const chartFormatZ = z.object({
-  style: z.enum(['number', 'currency', 'percent']).default('number'),
+  style: z.enum(['number', 'currency', 'percent', 'duration']).default('number'),
   /** ISO 4217 code; render layer falls back to 'USD' when absent. */
   currency: z.string().length(3).optional(),
   decimals: z.number().int().min(0).max(6).optional(),
@@ -81,6 +157,26 @@ export const seriesStyleZ = z.object({
 })
 export type SeriesStyle = z.infer<typeof seriesStyleZ>
 
+export const refreshSecondsZ = z.union([
+  z.literal(0),
+  z.literal(5),
+  z.literal(15),
+  z.literal(30),
+  z.literal(60),
+])
+export const missingValuesZ = z.enum(['gap', 'zero', 'previous'])
+const colorZ = z.string().regex(/^#[0-9a-f]{6}$/i)
+export const chartThresholdsZ = z
+  .object({
+    base: colorZ,
+    steps: z
+      .array(z.object({ from: z.number(), color: colorZ }))
+      .min(1)
+      .max(8),
+  })
+  .refine(({ steps }) => steps.every((step, i) => i === 0 || steps[i - 1]!.from < step.from))
+export type ChartThresholds = z.infer<typeof chartThresholdsZ>
+
 export const chartDefZ = z
   .object({
     id: z.uuid(),
@@ -89,7 +185,7 @@ export const chartDefZ = z
     visualisation: chartVisualisationZ,
     /** Property path of the date/datetime column used for X-axis bucketing. */
     dateField: z.string().min(1),
-    /** Time bucket granularity. KPI charts always use `'all'`. */
+    /** Time bucket granularity. KPI and gauge charts always use `'all'`. */
     step: aggregationStepZ,
     metric: aggregationOpZ,
     /** Required for non-count metrics. */
@@ -105,6 +201,13 @@ export const chartDefZ = z
      * property in the `groupBy` selector.
      */
     groupByLabelResource: z.string().min(1).optional(),
+    layout: chartLayoutZ.optional(),
+    refreshSeconds: refreshSecondsZ.optional(),
+    missingValues: missingValuesZ.optional(),
+    /** Ordered lower bounds in transformed units, before number formatting. */
+    thresholds: chartThresholdsZ.optional(),
+    /** Bounds in display units, after applying the value transform. */
+    scale: gaugeScaleZ.optional(),
     width: chartWidthZ.default('half'),
     filters: filterMapZ.default({}),
     /**
@@ -141,13 +244,13 @@ export const chartDefZ = z
     message: 'field is required when metric is not count',
     path: ['field'],
   })
-  .refine((c) => c.visualisation !== 'kpi' || c.step === 'all', {
-    message: "KPI charts must use step 'all'",
+  .refine((c) => usesWholeRange(c.visualisation) === (c.step === 'all'), {
+    message: "Only KPI and gauge charts must use step 'all'",
     path: ['step'],
   })
-  .refine((c) => c.visualisation === 'kpi' || c.step !== 'all', {
-    message: "non-KPI charts cannot use step 'all'",
-    path: ['step'],
+  .refine((c) => !c.groupBy || (c.visualisation !== 'stat' && c.visualisation !== 'gauge'), {
+    message: 'Single-value panels do not support a breakdown',
+    path: ['groupBy'],
   })
 
 export type ChartDef = z.infer<typeof chartDefZ>

@@ -1,12 +1,18 @@
-// Phase 10: time-series-first chart builder.
-//
-// X-axis is ALWAYS a date — the user picks `dateField` (required). `groupBy`
-// becomes an optional *secondary* breakdown that produces multiple series
-// (Metabase-style: pick "status" → one line per status value). Pie removed.
-// `width` lets the chart take half or full row on the dashboard grid.
-
 import * as React from 'react'
-import { BarChart2, LineChart, AreaChart, Activity, Plus, X } from 'lucide-react'
+import {
+  BarChart2,
+  LineChart,
+  AreaChart,
+  Activity,
+  Gauge,
+  TrendingUp,
+  ChartBar,
+  ChartGantt,
+  Rows3,
+  Grid3X3,
+  Plus,
+  X,
+} from 'lucide-react'
 import {
   Button,
   CHART_COLOR_PRESETS,
@@ -21,6 +27,7 @@ import {
   Label,
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -34,6 +41,14 @@ import {
 } from '@modern-admin/ui'
 import {
   chartDefZ,
+  aggregationOpZ,
+  aggregationStepZ,
+  timeRangePresetZ,
+  missingValuesZ,
+  refreshSecondsZ,
+  type ChartThresholds,
+  type AggregationStep,
+  usesWholeRange,
   uuidv7,
   type AggregationOpName,
   type ChartDef,
@@ -46,6 +61,15 @@ import {
   type TimeRange,
   type TimeRangePreset,
 } from '@modern-admin/core'
+import {
+  availabilityColors,
+  historyColors,
+  defaultMissing,
+  isHistory,
+  preferredStep,
+} from '../dashboard/monitoring.js'
+import { chartStep } from '../dashboard/time-series.js'
+import { resolveRange } from '../use-dashboard-charts.js'
 import { applyTransform, makeValueFormatter } from '../dashboard/value-format.js'
 import { useI18n } from '../i18n.js'
 import { useResources } from '../hooks.js'
@@ -64,15 +88,35 @@ const VIS_OPTIONS: { value: ChartVisualisation; icon: React.ReactElement; labelK
   { value: 'line', icon: <LineChart className="size-4" />, labelKey: 'dashboard:visLine' },
   { value: 'area', icon: <AreaChart className="size-4" />, labelKey: 'dashboard:visArea' },
   { value: 'bar', icon: <BarChart2 className="size-4" />, labelKey: 'dashboard:visBar' },
+  { value: 'stat', icon: <TrendingUp className="size-4" />, labelKey: 'dashboard:visStat' },
+  { value: 'gauge', icon: <Gauge className="size-4" />, labelKey: 'dashboard:visGauge' },
+  {
+    value: 'statusHistory',
+    icon: <Rows3 className="size-4" />,
+    labelKey: 'dashboard:visStatusHistory',
+  },
+  {
+    value: 'stateTimeline',
+    icon: <ChartGantt className="size-4" />,
+    labelKey: 'dashboard:visStateTimeline',
+  },
+  { value: 'heatmap', icon: <Grid3X3 className="size-4" />, labelKey: 'dashboard:visHeatmap' },
+  { value: 'barGauge', icon: <ChartBar className="size-4" />, labelKey: 'dashboard:visBarGauge' },
 ]
 
 const NONE = '__none__'
-const METRICS: AggregationOpName[] = ['count', 'sum', 'avg', 'min', 'max']
+const METRICS = aggregationOpZ.options
+const STEPS = aggregationStepZ.exclude(['all']).options
 const TRANSFORM_OPS: ChartTransformStep['op'][] = ['divide', 'multiply', 'add', 'subtract']
-const FORMAT_STYLES: NonNullable<ChartFormat['style']>[] = ['number', 'currency', 'percent']
+const FORMAT_STYLES: NonNullable<ChartFormat['style']>[] = [
+  'number',
+  'currency',
+  'percent',
+  'duration',
+]
 // `custom` is intentionally excluded from the builder — the builder sets a
 // default interval; ad-hoc custom ranges are picked on the widget toolbar.
-const PRESETS: Exclude<TimeRangePreset, 'custom'>[] = ['7d', '30d', '90d', '1y', 'all']
+const PRESETS = timeRangePresetZ.exclude(['custom']).options
 
 /** Date-ish heuristic for the dateField selector when adapter metadata is sparse. */
 function isDateProperty(p: { type?: string; path: string }): boolean {
@@ -124,15 +168,36 @@ export function ChartBuilderDialog({
     initial?.groupByLabelResource ?? '',
   )
   const [topN, setTopN] = React.useState(initial?.topN ?? 10)
-  // The builder only sets a default time-range preset; custom ranges are
-  // picked on the widget toolbar. If the saved chart is on 'custom', fall
-  // back to the most useful preset for the builder UI.
-  const [preset, setPreset] = React.useState<Exclude<TimeRangePreset, 'custom'>>(
-    initial && initial.timeRange.preset !== 'custom' ? initial.timeRange.preset : '30d',
+  // Keep a custom widget window when editing its presentation.
+  const [timeRange, setTimeRange] = React.useState<TimeRange>(
+    initial?.timeRange ?? { preset: '30d' },
   )
+  const [step, setStep] = React.useState<AggregationStep>(
+    initial && initial.step !== 'all' ? initial.step : preferredStep(timeRange.preset),
+  )
+  const [refresh, setRefresh] = React.useState<NonNullable<ChartDef['refreshSeconds']>>(
+    initial?.refreshSeconds ?? 0,
+  )
+  const [missing, setMissing] = React.useState<NonNullable<ChartDef['missingValues']>>(
+    initial?.missingValues ?? (initial ? defaultMissing(initial) : 'gap'),
+  )
+  const [thresholds, setThresholds] = React.useState<ChartThresholds | undefined>(
+    initial?.thresholds,
+  )
+  const status = visualisation === 'stateTimeline' || visualisation === 'statusHistory'
+  const colors = thresholds ?? (status ? historyColors : undefined)
+  const range = resolveRange(timeRange)
+  const selectedStep = chartStep(step, range)
+  const seconds = new Intl.NumberFormat(locale, {
+    style: 'unit',
+    unit: 'second',
+    unitDisplay: 'short',
+  })
   const [filters, setFilters] = React.useState<FilterMap>(initial?.filters ?? {})
   const [quickFilters, setQuickFilters] = React.useState<string[]>(initial?.quickFilters ?? [])
-  const [order, setOrder] = React.useState<number>(initial?.order ?? 0)
+  const [minimum, setMinimum] = React.useState(String(initial?.scale?.min ?? 0))
+  const [maximum, setMaximum] = React.useState(String(initial?.scale?.max ?? 100))
+  const [autoScale, setAutoScale] = React.useState(!initial?.scale)
   const [comparePrevious, setComparePrevious] = React.useState(initial?.comparePrevious ?? false)
   const [transform, setTransform] = React.useState<ChartTransformStep[]>(
     () => initial?.transform?.map((s) => ({ ...s })) ?? [],
@@ -157,7 +222,7 @@ export function ChartBuilderDialog({
   const properties = resource?.properties ?? []
   const dateProps = properties.filter(isDateProperty)
   const numericProps = properties.filter(
-    (p) => p.type === 'number' || p.type === 'float' || p.type === 'currency',
+    (p) => !p.isArray && ['number', 'float', 'currency', 'money', 'boolean'].includes(p.type),
   )
 
   // Auto-select dateField when resource changes (skip the very first
@@ -183,8 +248,10 @@ export function ChartBuilderDialog({
   }, [groupBy, properties])
 
   const isKpi = visualisation === 'kpi'
-
-  const buildTimeRange = (): TimeRange => ({ preset })
+  const timeSeries = !usesWholeRange(visualisation) && visualisation !== 'stat'
+  const canGroup = timeSeries || visualisation === 'barGauge'
+  const grouped = canGroup && !!groupBy
+  const manualScale = visualisation === 'gauge' || (visualisation === 'barGauge' && !autoScale)
 
   // Omit `format` entirely while everything is at its default so old charts
   // don't accumulate noise on re-save.
@@ -208,7 +275,7 @@ export function ChartBuilderDialog({
   // builder itself only edits the single-series (__total__) color.
   const buildSeries = (): Record<string, { color?: string }> | undefined => {
     const next: Record<string, { color?: string }> = { ...initial?.series }
-    if (!isKpi && !groupBy) {
+    if (!isKpi && !grouped) {
       if (totalColor) next.__total__ = { color: totalColor }
       else delete next.__total__
     }
@@ -221,7 +288,7 @@ export function ChartBuilderDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [formatStyle, currency, decimals, compact, prefix, suffix, locale],
   )
-  const PREVIEW_SAMPLE = 1234
+  const PREVIEW_SAMPLE = formatStyle === 'percent' && !transform.length ? 0.995 : 1234
   const previewText = `${PREVIEW_SAMPLE} → ${previewFormat(applyTransform(PREVIEW_SAMPLE, transform))}`
 
   const handleFilterChange = (path: string, value: FilterCriterion | null): void => {
@@ -241,37 +308,44 @@ export function ChartBuilderDialog({
 
   const handleSave = (): void => {
     const now = new Date().toISOString()
-    // step is not user-editable in the builder; keep the previous value (or
-    // pick a sane default) so chartDefZ stays valid. The widget toolbar
-    // remains the place to tweak step on the fly.
-    const savedStep = isKpi ? 'all' : initial && initial.step !== 'all' ? initial.step : 'day'
     const candidate: ChartDefInput = {
       id: initial?.id ?? uuidv7(),
       title: title.trim() || resource?.name || resourceId,
       resource: resourceId,
       visualisation,
       dateField,
-      step: savedStep,
+      step: usesWholeRange(visualisation) ? 'all' : selectedStep,
+      refreshSeconds: refresh,
+      missingValues: usesWholeRange(visualisation) ? undefined : missing,
+      thresholds: colors,
       metric,
-      width: initial?.width ?? 'half',
+      width: initial?.width,
+      layout: initial?.layout,
+      scale: manualScale
+        ? {
+            min: minimum.trim() ? Number(minimum) : NaN,
+            max: maximum.trim() ? Number(maximum) : NaN,
+          }
+        : undefined,
       topN,
       filters,
       quickFilters: quickFilters.filter((p) => properties.some((q) => q.path === p)),
-      timeRange: buildTimeRange(),
-      order,
+      timeRange,
+      order: initial?.order,
       // Preserve groupId on edit — the builder does not (yet) change group
       // membership directly; groups are managed from the dashboard tab strip.
       ...(initial?.groupId ? { groupId: initial.groupId } : {}),
       createdAt: initial?.createdAt ?? now,
       updatedAt: now,
-      ...(metric !== 'count' && field ? { field } : {}),
-      ...(!isKpi && groupBy ? { groupBy } : {}),
-      ...(!isKpi && groupBy && groupByLabelResource ? { groupByLabelResource } : {}),
+      field: metric !== 'count' && field ? field : undefined,
+      groupBy: grouped ? groupBy : undefined,
+      groupByLabelResource: grouped && groupByLabelResource ? groupByLabelResource : undefined,
       transform,
       // Compare is only meaningful for time-series without a breakdown.
-      comparePrevious: !isKpi && !groupBy ? comparePrevious : false,
-      ...(buildFormat() ? { format: buildFormat() } : {}),
-      ...(buildSeries() ? { series: buildSeries() } : {}),
+      comparePrevious:
+        timeSeries && !isHistory(visualisation) && !grouped ? comparePrevious : false,
+      format: buildFormat(),
+      series: buildSeries(),
     }
     const result = chartDefZ.safeParse(candidate)
     if (!result.success) {
@@ -281,13 +355,11 @@ export function ChartBuilderDialog({
         if (typeof key === 'string' && !fieldErrs[key]) fieldErrs[key] = issue.message
       }
       setErrors(fieldErrs)
-      // Every schema-validated field lives on the Data tab — surface it so
-      // the inline error isn't hidden behind another tab.
-      setTab('data')
+      setTab(fieldErrs.thresholds ? 'display' : 'data')
       return
     }
     setErrors({})
-    onSave(candidate)
+    onSave(result.data)
   }
 
   return (
@@ -317,38 +389,15 @@ export function ChartBuilderDialog({
           </TabsList>
 
           <TabsContent value="data" className="space-y-4">
-            {/* Title + order */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_8rem]">
-              <div className="space-y-1.5">
-                <Label htmlFor="chart-title">{t('chart:title')}</Label>
-                <Input
-                  id="chart-title"
-                  placeholder={t('chart:titlePlaceholder')}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5">
-                  <Label htmlFor="chart-order">{t('chart:order')}</Label>
-                  <InfoTooltip content={t('chart:orderHint')} />
-                </div>
-                <Input
-                  id="chart-order"
-                  type="number"
-                  step={1}
-                  value={order}
-                  onChange={(e) =>
-                    setOrder(
-                      Number.isFinite(Number(e.target.value))
-                        ? Math.trunc(Number(e.target.value))
-                        : 0,
-                    )
-                  }
-                />
-              </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="chart-title">{t('chart:title')}</Label>
+              <Input
+                id="chart-title"
+                placeholder={t('chart:titlePlaceholder')}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
             </div>
-
             {/* Visualisation (incl. KPI) */}
             <div className="space-y-1.5">
               <Label id="chart-vis-label">{t('dashboard:vis')}</Label>
@@ -367,16 +416,54 @@ export function ChartBuilderDialog({
                   <ToggleGroupItem
                     key={value}
                     value={value}
-                    // The text label is hidden on narrow screens; keep the name.
                     aria-label={t(labelKey)}
-                    className="flex-1 min-w-[5rem] gap-1.5 capitalize"
+                    className="min-w-0 grow gap-1.5"
                   >
                     {icon}
-                    <span className="hidden sm:inline">{t(labelKey)}</span>
+                    <span>{t(labelKey)}</span>
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
             </div>
+
+            {visualisation === 'stat' && (
+              <p className="text-xs text-muted-foreground">{t('dashboard:statHint')}</p>
+            )}
+            {visualisation === 'barGauge' && (
+              <div className="flex items-center gap-2">
+                <Switch id="chart-auto-scale" checked={autoScale} onCheckedChange={setAutoScale} />
+                <Label htmlFor="chart-auto-scale">{t('dashboard:autoScale')}</Label>
+              </div>
+            )}
+            {manualScale && (
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="chart-min">{t('dashboard:scaleMin')}</Label>
+                  <Input
+                    id="chart-min"
+                    type="number"
+                    step="any"
+                    value={minimum}
+                    onChange={(e) => setMinimum(e.target.value)}
+                  />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="chart-max">{t('dashboard:scaleMax')}</Label>
+                  <Input
+                    id="chart-max"
+                    type="number"
+                    step="any"
+                    value={maximum}
+                    onChange={(e) => setMaximum(e.target.value)}
+                  />
+                </div>
+                {errors.scale && (
+                  <p role="alert" className="col-span-2 text-xs text-destructive">
+                    {t('dashboard:scaleError')}
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Resource */}
             <div className="space-y-1.5">
@@ -386,14 +473,16 @@ export function ChartBuilderDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {resources.map((r) => (
-                    <SelectItem key={r.id} value={r.id}>
-                      {r.name}
-                      {r.name !== r.id && (
-                        <span className="ml-1.5 text-xs text-muted-foreground">({r.id})</span>
-                      )}
-                    </SelectItem>
-                  ))}
+                  <SelectGroup>
+                    {resources.map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.name}
+                        {r.name !== r.id && (
+                          <span className="ml-1.5 text-xs text-muted-foreground">({r.id})</span>
+                        )}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 </SelectContent>
               </Select>
               {errors.resource && <p className="text-xs text-destructive">{errors.resource}</p>}
@@ -410,12 +499,14 @@ export function ChartBuilderDialog({
                   <SelectValue placeholder={t('chart:selectField')} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={NONE}>{t('chart:selectField')}</SelectItem>
-                  {(dateProps.length > 0 ? dateProps : properties).map((p) => (
-                    <SelectItem key={p.path} value={p.path}>
-                      {p.label}
-                    </SelectItem>
-                  ))}
+                  <SelectGroup>
+                    <SelectItem value={NONE}>{t('chart:selectField')}</SelectItem>
+                    {(dateProps.length > 0 ? dateProps : properties).map((p) => (
+                      <SelectItem key={p.path} value={p.path}>
+                        {p.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
@@ -433,11 +524,13 @@ export function ChartBuilderDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {METRICS.map((m) => (
-                      <SelectItem key={m} value={m}>
-                        {t(`dashboard:metric${cap(m)}`)}
-                      </SelectItem>
-                    ))}
+                    <SelectGroup>
+                      {METRICS.map((m) => (
+                        <SelectItem key={m} value={m}>
+                          {t(`dashboard:metric${cap(m)}`)}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
                   </SelectContent>
                 </Select>
               </div>
@@ -453,21 +546,33 @@ export function ChartBuilderDialog({
                       <SelectValue placeholder={t('chart:selectField')} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={NONE}>{t('chart:selectField')}</SelectItem>
-                      {numericProps.map((p) => (
-                        <SelectItem key={p.path} value={p.path}>
-                          {p.label}
-                        </SelectItem>
-                      ))}
+                      <SelectGroup>
+                        <SelectItem value={NONE}>{t('chart:selectField')}</SelectItem>
+                        {numericProps.map((p) => (
+                          <SelectItem key={p.path} value={p.path}>
+                            {p.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
-                  {errors.field && <p className="text-xs text-destructive">{errors.field}</p>}
+                  {errors.field && (
+                    <p className="text-xs text-destructive">{t('chart:selectField')}</p>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Secondary groupBy + topN — non-KPI only */}
-            {!isKpi && (
+            {metric === 'delta' || metric === 'rate' ? (
+              <p className="text-xs text-muted-foreground">{t('dashboard:changeHint')}</p>
+            ) : status ||
+              (metric !== 'count' &&
+                numericProps.some((p) => p.path === field && p.type === 'boolean')) ? (
+              <p className="text-xs text-muted-foreground">{t('dashboard:probeHint')}</p>
+            ) : null}
+
+            {/* Secondary groupBy + topN */}
+            {canGroup && (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label htmlFor="chart-groupby">{t('dashboard:builder.secondaryGroupBy')}</Label>
@@ -483,14 +588,16 @@ export function ChartBuilderDialog({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={NONE}>{t('dashboard:builder.noBreakdown')}</SelectItem>
-                      {properties
-                        .filter((p) => isGroupable(p) && p.path !== dateField)
-                        .map((p) => (
-                          <SelectItem key={p.path} value={p.path}>
-                            {p.label}
-                          </SelectItem>
-                        ))}
+                      <SelectGroup>
+                        <SelectItem value={NONE}>{t('dashboard:builder.noBreakdown')}</SelectItem>
+                        {properties
+                          .filter((p) => isGroupable(p) && p.path !== dateField)
+                          .map((p) => (
+                            <SelectItem key={p.path} value={p.path}>
+                              {p.label}
+                            </SelectItem>
+                          ))}
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                 </div>
@@ -522,10 +629,18 @@ export function ChartBuilderDialog({
                 variant="outline"
                 size="sm"
                 aria-labelledby="chart-range-label"
-                value={preset}
-                onValueChange={(v) => v && setPreset(v as Exclude<TimeRangePreset, 'custom'>)}
+                value={timeRange.preset}
+                onValueChange={(v) => {
+                  if (v === 'custom' && initial?.timeRange.preset === 'custom')
+                    setTimeRange(initial.timeRange)
+                  else if (v) setTimeRange({ preset: v as Exclude<TimeRangePreset, 'custom'> })
+                  if (v) setStep(preferredStep(v as TimeRangePreset))
+                }}
                 className="w-full gap-2"
               >
+                {initial?.timeRange.preset === 'custom' && (
+                  <ToggleGroupItem value="custom">{t('dashboard:range.custom')}</ToggleGroupItem>
+                )}
                 {PRESETS.map((p) => (
                   <ToggleGroupItem key={p} value={p} className="flex-1 min-w-[4rem]">
                     {t(`dashboard:range.${p}`)}
@@ -533,11 +648,77 @@ export function ChartBuilderDialog({
                 ))}
               </ToggleGroup>
             </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {!usesWholeRange(visualisation) && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="chart-step">{t('chart:step')}</Label>
+                  <Select value={selectedStep} onValueChange={(v) => setStep(v as AggregationStep)}>
+                    <SelectTrigger id="chart-step">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        {STEPS.map((s) => (
+                          <SelectItem key={s} value={s} disabled={chartStep(s, range) !== s}>
+                            {t(`chart:step${cap(s)}`)}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <div className="space-y-1.5">
+                <Label htmlFor="chart-refresh">{t('dashboard:refresh')}</Label>
+                <Select
+                  value={String(refresh)}
+                  onValueChange={(v) => setRefresh(refreshSecondsZ.parse(Number(v)))}
+                >
+                  <SelectTrigger id="chart-refresh">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {refreshSecondsZ.options.map(({ value }) => (
+                        <SelectItem key={value} value={String(value)}>
+                          {value ? seconds.format(value) : t('dashboard:off')}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
           </TabsContent>
 
           <TabsContent value="display" className="space-y-4">
+            {!usesWholeRange(visualisation) && (
+              <div className="space-y-1.5">
+                <Label htmlFor="chart-missing">{t('dashboard:missing')}</Label>
+                <Select value={missing} onValueChange={(v) => setMissing(missingValuesZ.parse(v))}>
+                  <SelectTrigger id="chart-missing">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {missingValuesZ.options.map((m) => (
+                        <SelectItem key={m} value={m}>
+                          {t(`dashboard:${m}`)}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <ThresholdEditor
+              value={colors}
+              required={status}
+              error={!!errors.thresholds}
+              onChange={setThresholds}
+            />
             {/* Previous-period compare — time-series without breakdown only. */}
-            {!isKpi && (
+            {timeSeries && !isHistory(visualisation) && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
@@ -582,11 +763,13 @@ export function ChartBuilderDialog({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {TRANSFORM_OPS.map((op) => (
-                        <SelectItem key={op} value={op}>
-                          {t(`dashboard:builder.op${cap(op)}`)}
-                        </SelectItem>
-                      ))}
+                      <SelectGroup>
+                        {TRANSFORM_OPS.map((op) => (
+                          <SelectItem key={op} value={op}>
+                            {t(`dashboard:builder.op${cap(op)}`)}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                   <Input
@@ -634,17 +817,30 @@ export function ChartBuilderDialog({
                   </Label>
                   <Select
                     value={formatStyle}
-                    onValueChange={(v) => setFormatStyle(v as NonNullable<ChartFormat['style']>)}
+                    onValueChange={(v) => {
+                      if (v === 'percent' && !decimals) setDecimals('2')
+                      if (v === 'percent' && maximum === '100' && !initial?.scale) setMaximum('1')
+                      if (
+                        v !== 'percent' &&
+                        formatStyle === 'percent' &&
+                        maximum === '1' &&
+                        !initial?.scale
+                      )
+                        setMaximum('100')
+                      setFormatStyle(v as NonNullable<ChartFormat['style']>)
+                    }}
                   >
                     <SelectTrigger id="chart-format-style">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {FORMAT_STYLES.map((s) => (
-                        <SelectItem key={s} value={s}>
-                          {t(`dashboard:builder.format${cap(s)}`)}
-                        </SelectItem>
-                      ))}
+                      <SelectGroup>
+                        {FORMAT_STYLES.map((s) => (
+                          <SelectItem key={s} value={s}>
+                            {t(`dashboard:builder.format${cap(s)}`)}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                 </div>
@@ -665,19 +861,24 @@ export function ChartBuilderDialog({
                     />
                   </div>
                 )}
-                <div className="space-y-1">
-                  <Label htmlFor="chart-format-decimals" className="text-xs text-muted-foreground">
-                    {t('dashboard:builder.formatDecimals')}
-                  </Label>
-                  <Input
-                    id="chart-format-decimals"
-                    type="number"
-                    min={0}
-                    max={6}
-                    value={decimals}
-                    onChange={(e) => setDecimals(e.target.value)}
-                  />
-                </div>
+                {formatStyle !== 'duration' && (
+                  <div className="space-y-1">
+                    <Label
+                      htmlFor="chart-format-decimals"
+                      className="text-xs text-muted-foreground"
+                    >
+                      {t('dashboard:builder.formatDecimals')}
+                    </Label>
+                    <Input
+                      id="chart-format-decimals"
+                      type="number"
+                      min={0}
+                      max={6}
+                      value={decimals}
+                      onChange={(e) => setDecimals(e.target.value)}
+                    />
+                  </div>
+                )}
                 <div className="space-y-1">
                   <Label htmlFor="chart-format-prefix" className="text-xs text-muted-foreground">
                     {t('dashboard:builder.formatPrefix')} / {t('dashboard:builder.formatSuffix')}
@@ -699,23 +900,25 @@ export function ChartBuilderDialog({
                     />
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 sm:col-span-2">
-                  <Label htmlFor="chart-format-compact">
-                    {t('dashboard:builder.formatCompact')}
-                  </Label>
-                  <Switch
-                    id="chart-format-compact"
-                    checked={compact}
-                    onCheckedChange={setCompact}
-                  />
-                </div>
+                {formatStyle !== 'duration' && (
+                  <div className="flex items-center justify-between gap-2 sm:col-span-2">
+                    <Label htmlFor="chart-format-compact">
+                      {t('dashboard:builder.formatCompact')}
+                    </Label>
+                    <Switch
+                      id="chart-format-compact"
+                      checked={compact}
+                      onCheckedChange={setCompact}
+                    />
+                  </div>
+                )}
               </div>
               <p className="text-xs text-muted-foreground tabular-nums">{previewText}</p>
             </div>
 
             {/* Series color — single-series charts; breakdown colors are edited
               from the widget menu once the series are known. */}
-            {!isKpi && !groupBy && (
+            {!isKpi && !grouped && !status && (
               <div className="space-y-1.5">
                 <Label>{t('dashboard:builder.color')}</Label>
                 <ColorSwatchPicker
@@ -847,4 +1050,105 @@ function resolveGroupByLabelResource(
     if (sibling?.reference) return sibling.reference
   }
   return ''
+}
+
+function ThresholdEditor({
+  value,
+  required,
+  error,
+  onChange,
+}: {
+  value: ChartThresholds | undefined
+  required: boolean
+  error: boolean
+  onChange: (value: ChartThresholds | undefined) => void
+}): React.ReactElement {
+  const { t } = useI18n()
+  const update = (index: number, patch: Partial<ChartThresholds['steps'][number]>) => {
+    if (value)
+      onChange({
+        ...value,
+        steps: value.steps.map((s, i) => (i === index ? { ...s, ...patch } : s)),
+      })
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor={required ? undefined : 'chart-thresholds'}>
+          {t('dashboard:thresholds')}
+        </Label>
+        {!required && (
+          <Switch
+            id="chart-thresholds"
+            checked={!!value}
+            onCheckedChange={(v) => onChange(v ? availabilityColors : undefined)}
+          />
+        )}
+      </div>
+      {value && (
+        <>
+          <p className="text-xs text-muted-foreground">{t('dashboard:thresholdHint')}</p>
+          <div className="flex items-center gap-2">
+            <Input
+              className="w-12 p-1"
+              id="chart-base"
+              type="color"
+              value={value.base}
+              onChange={(e) => onChange({ ...value, base: e.target.value })}
+            />
+            <Label htmlFor="chart-base">{t('dashboard:baseColor')}</Label>
+          </div>
+          {value.steps.map(({ from, color }, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <Input
+                type="color"
+                className="w-12 p-1"
+                aria-label={t('dashboard:builder.color')}
+                value={color}
+                onChange={(e) => update(i, { color: e.target.value })}
+              />
+              <span>≥</span>
+              <Input
+                className="min-w-0 flex-1"
+                type="number"
+                step="any"
+                aria-label={t('dashboard:thresholds')}
+                value={Number.isFinite(from) ? from : ''}
+                onChange={(e) => update(i, { from: e.target.valueAsNumber })}
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                disabled={value.steps.length === 1}
+                aria-label={t('common:delete')}
+                onClick={() => onChange({ ...value, steps: value.steps.filter((_, j) => i !== j) })}
+              >
+                <X />
+              </Button>
+            </div>
+          ))}
+          {error && (
+            <p role="alert" className="text-xs text-destructive">
+              {t('dashboard:thresholdError')}
+            </p>
+          )}
+          {value.steps.length < 8 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                onChange({
+                  ...value,
+                  steps: [...value.steps, { from: value.steps.at(-1)!.from + 1, color: '#e59719' }],
+                })
+              }
+            >
+              <Plus />
+              {t('dashboard:addThreshold')}
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  )
 }

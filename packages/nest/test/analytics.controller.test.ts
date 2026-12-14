@@ -4,17 +4,21 @@
 // aggregated column. It used to aggregate any resource for any principal.
 
 import { describe, expect, test } from 'bun:test'
-import { ForbiddenException } from '@nestjs/common'
+import { BadRequestException, ForbiddenException } from '@nestjs/common'
 import {
   type ActionContext,
   BaseProperty,
   type CurrentAdmin,
   type Filter,
   ModernAdmin,
+  MemoryConfigStore,
+  chartDefZ,
+  uuidv7,
   type PropertyContext,
   type TimeSeriesQuery,
   type TimeSeriesResult,
 } from '@modern-admin/core'
+import { AnalyticsScheduler } from '../src/analytics-scheduler.js'
 import { AnalyticsController } from '../src/analytics.controller.js'
 import { FakeDatabase, FakeResource, type FakeTable } from './_helpers/fake-adapter.js'
 
@@ -29,6 +33,19 @@ class ChartResource extends FakeResource {
       new BaseProperty({ path: 'amount', type: 'number' }),
       new BaseProperty({ path: 'salary', type: 'number' }),
       new BaseProperty({ path: 'customerId', type: 'string' }),
+    ]
+  }
+  override async aggregateRollup() {
+    return [
+      {
+        bucket: '2026-01-01',
+        dimensions: [],
+        count: 1,
+        nonNullCount: 1,
+        sum: 100,
+        min: 100,
+        max: 100,
+      },
     ]
   }
   override supportsTimeSeries(): boolean {
@@ -87,6 +104,88 @@ const admin: CurrentAdmin = { id: 'u1', role: 'admin' }
 const viewer: CurrentAdmin = { id: 'u2', role: 'viewer' }
 
 describe('AnalyticsController — access gate', () => {
+  test('a saved chart warms its scoped definition after bootstrap', async () => {
+    const configStore = new MemoryConfigStore()
+    const chart = chartDefZ.parse({
+      id: uuidv7(),
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      resource: 'payments',
+      visualisation: 'line',
+      step: 'day',
+      dateField: 'createdAt',
+      metric: 'sum',
+      field: 'amount',
+      timeRange: { preset: 'custom', from: '2026-01-01', to: '2026-01-01' },
+    })
+    const instance = new ModernAdmin({
+      resources: [
+        {
+          resource: new ChartResource({ name: 'payments', rows: [] }),
+          options: {
+            analytics: {
+              rollups: true,
+              scope: (principal: CurrentAdmin | undefined) => ({
+                key: principal!.id,
+                filters: { customerId: { operator: 'in', values: [principal!.id] } },
+              }),
+            },
+          },
+        },
+      ],
+      analyticsPrincipals: () => [admin],
+    })
+    const scheduler = new AnalyticsScheduler(instance, { configStore, analyticsCron: false })
+    scheduler.start()
+    await configStore.set('global', null, 'dashboard:v1', { version: 1, charts: [chart] })
+    await scheduler.dashboardSaved([chart])
+    const controller = new AnalyticsController(instance)
+    const request = body({ to: '2026-01-01T23:59:59.999Z' })
+    await scheduler.onModuleDestroy()
+    expect((await controller.timeseries(request, { currentAdmin: admin })).rollup?.cached).toBe(1)
+    expect((await controller.timeseries(request, { currentAdmin: viewer })).rollup?.cached).toBe(0)
+  })
+
+  test('warm results and filters still require current property access', async () => {
+    const instance = new ModernAdmin({
+      resources: [
+        {
+          resource: new ChartResource({ name: 'payments', rows: [] }),
+          options: {
+            properties: { salary: { isAccessible: adminOnly } },
+            analytics: {
+              rollups: {
+                precompute: [
+                  { dateField: 'createdAt', metrics: [{ metric: 'sum', field: 'salary' }] },
+                ],
+              },
+            },
+          },
+        },
+      ],
+    })
+    const controller = new AnalyticsController(instance)
+    const request = body({ field: 'salary', to: '2026-01-01T23:59:59.999Z' })
+    await controller.timeseries(request, { currentAdmin: admin })
+    expect((await controller.timeseries(request, { currentAdmin: admin })).rollup?.cached).toBe(1)
+    const downgraded = { currentAdmin: { ...admin, role: 'viewer' } }
+    await expect(controller.timeseries(request, downgraded)).rejects.toThrow(ForbiddenException)
+    await expect(
+      controller.timeseries(body({ filters: { salary: 'gt:5' } }), downgraded),
+    ).rejects.toThrow(ForbiddenException)
+  })
+
+  test('rejects missing measurements and unbounded per-second queries before fetching', async () => {
+    const controller = buildController()
+    queries.length = 0
+    for (const invalid of [{ step: 'second' }, { metric: 'rate', field: undefined }]) {
+      await expect(controller.timeseries(body(invalid), { currentAdmin: viewer })).rejects.toThrow(
+        BadRequestException,
+      )
+    }
+    expect(queries).toHaveLength(0)
+  })
+
   test('a principal that may list the resource gets the series', async () => {
     const res = await buildController().timeseries(body(), { currentAdmin: viewer })
     expect(res.supported).toBe(true)
@@ -96,9 +195,12 @@ describe('AnalyticsController — access gate', () => {
   test('a resource the role cannot list is refused before aggregating', async () => {
     queries.length = 0
     await expect(
-      buildController().timeseries(body({ resource: 'customers', field: undefined }), {
-        currentAdmin: viewer,
-      }),
+      buildController().timeseries(
+        body({ resource: 'customers', metric: 'count', field: undefined }),
+        {
+          currentAdmin: viewer,
+        },
+      ),
     ).rejects.toThrow(ForbiddenException)
     expect(queries).toHaveLength(0)
   })

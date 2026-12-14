@@ -1,3 +1,4 @@
+import { AnalyticsScheduler } from './analytics-scheduler.js'
 import {
   ForbiddenException,
   Inject,
@@ -108,6 +109,7 @@ export class AiAssistantService {
     @Inject(MODERN_ADMIN) private readonly admin: ModernAdmin,
     @Inject(MODERN_ADMIN_OPTIONS) private readonly options: ModernAdminModuleOptions,
     @Optional() @InjectQueue(AI_ASSISTANT_QUEUE) private readonly queue?: Queue,
+    @Optional() @Inject(AnalyticsScheduler) private readonly analytics?: AnalyticsScheduler,
   ) {}
 
   private get llmProvider(): ILlmProvider {
@@ -286,8 +288,9 @@ export class AiAssistantService {
           const parsed = dashboardBlobZ.safeParse(raw)
           return parsed.success ? parsed.data : EMPTY_DASHBOARD
         },
-        async save(_userId, blob) {
+        save: async (_userId, blob) => {
           await configStore.set('global', null, 'dashboard:v1', blob)
+          this.analytics?.dashboardSaved(blob.charts)
         },
       }
     }

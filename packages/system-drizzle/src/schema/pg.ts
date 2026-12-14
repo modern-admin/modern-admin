@@ -377,7 +377,40 @@ export const maCache = pgTable(
   }),
 )
 
+export const maAnalyticsState = pgTable('ma_analytics_state', {
+  id: uuid('id').primaryKey(),
+  resource: text('resource').notNull().unique(),
+  version: uuid('version').notNull(),
+})
+export const maAnalyticsRollup = pgTable(
+  'ma_analytics_rollup',
+  {
+    id: uuid('id').primaryKey(),
+    resource: text('resource').notNull(),
+    dateField: text('date_field').notNull(),
+    definitionHash: text('definition_hash').notNull(),
+    scopeHash: text('scope_hash').notNull(),
+    grain: text('grain').notNull(),
+    bucketStart: timestamp('bucket_start', { withTimezone: true, precision: 3 }).notNull(),
+    computedAt: timestamp('computed_at', { withTimezone: true, precision: 3 }).notNull(),
+    groups: jsonb('groups').notNull(),
+  },
+  (t) => [
+    uniqueIndex('ma_analytics_rollup_bucket').on(
+      t.resource,
+      t.definitionHash,
+      t.scopeHash,
+      t.grain,
+      t.bucketStart,
+    ),
+    index('ma_analytics_rollup_range').on(t.resource, t.bucketStart),
+    index('ma_analytics_rollup_age').on(t.resource, t.computedAt),
+  ],
+)
+
 export const systemTables = {
+  maAnalyticsRollup,
+  maAnalyticsState,
   // Better Auth
   maUser,
   maSession,
@@ -396,4 +429,6 @@ export const systemTables = {
   maCache,
 } as const
 
-export type SystemTables = typeof systemTables
+type AnalyticsTables = 'maAnalyticsRollup' | 'maAnalyticsState'
+export type SystemTables = Omit<typeof systemTables, AnalyticsTables> &
+  Partial<Pick<typeof systemTables, AnalyticsTables>>

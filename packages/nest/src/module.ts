@@ -21,6 +21,7 @@ import { ResourceController } from './resource.controller.js'
 import { ConfigController } from './config.controller.js'
 import { AuthController } from './auth.controller.js'
 import { ApiKeysController } from './api-keys.controller.js'
+import { AnalyticsScheduler } from './analytics-scheduler.js'
 import { AnalyticsController } from './analytics.controller.js'
 import { HistoryController } from './history.controller.js'
 import { AuditLogController } from './audit-log.controller.js'
@@ -78,6 +79,8 @@ export interface ModernAdminModuleOptions extends ModernAdminOptions {
   publicConfig?: boolean
   /** Store backing global/user/resource settings. Required for AI assistant settings persistence. */
   configStore?: IConfigStore
+  /** CronModule schedule. Without a queue, workers refresh hourly. */
+  analyticsCron?: string | false
   /** Store backing long-running AI task metadata and event streaming. */
   aiTaskStore?: IAiTaskStore
   /** AI assistant configuration for the built-in chat widget + endpoints. */
@@ -307,6 +310,7 @@ const buildProviders = (
   MediaGenerationService,
   AdminControllerScanner,
   ModernAdminBootstrapService,
+  AnalyticsScheduler,
   ModernAdminAuthGuard,
   ModernAdminConfigGuard,
   // Bound per-controller via `@UseInterceptors` on the two controllers with
