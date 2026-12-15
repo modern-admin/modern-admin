@@ -1,3 +1,8 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { publishRelease, releaseNotes } from '../github-release.js'
 
@@ -53,6 +58,55 @@ describe('GitHub release notes', () => {
   test.each(['0.9.7', '0.10.0-rc.1'])('does not publish %s as a stable release', (version) => {
     expect(() => releaseNotes([{ ...pkg, version }], 'merge', 'base')).toThrow('stable version')
   })
+})
+
+test('previews the versioned promotion from Git and recovers it after a CI-only merge', () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'modern-admin-release-'))
+  const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+  const script = fileURLToPath(new URL('../github-release.ts', import.meta.url))
+  const preview = (...args: string[]) =>
+    execFileSync(process.execPath, [script, 'main', ...args], { cwd, encoding: 'utf8' }).trim()
+  function commitVersion(version: string) {
+    writeFileSync(
+      join(cwd, 'packages/core/package.json'),
+      JSON.stringify({ name: pkg.name, version }),
+    )
+    git('add', 'packages/core')
+    git('commit', '-qm', 'Version ' + version)
+  }
+
+  try {
+    git('init', '-q', '-b', 'main')
+    git('config', 'user.name', 'Release Test')
+    git('config', 'user.email', 'release-test@example.com')
+    git('config', 'commit.gpgsign', 'false')
+    git('config', 'core.hooksPath', join(cwd, 'hooks'))
+    mkdirSync(join(cwd, 'packages/core'), { recursive: true })
+    commitVersion('0.9.8')
+    const base = git('rev-parse', 'HEAD')
+    git('switch', '-qc', 'develop')
+    commitVersion('0.9.9')
+    writeFileSync(join(cwd, 'packages/core/CHANGELOG.md'), pkg.changelog)
+    commitVersion('0.10.0')
+    git('switch', '-q', 'main')
+    git('merge', '--no-ff', '-qm', 'Promote release', 'develop')
+    const promotion = git('rev-parse', 'HEAD')
+    const notes = preview()
+    expect(notes).toContain('Modern Admin v0.10.0 (' + promotion + ')')
+    expect(notes).toContain('/compare/' + base + '...' + promotion)
+    expect(notes).toContain('New feature.')
+    expect(notes).toContain('A patch.')
+    expect(notes).not.toContain('Already released.')
+
+    git('switch', '-q', 'develop')
+    git('commit', '--allow-empty', '-qm', 'CI maintenance')
+    git('switch', '-q', 'main')
+    git('merge', '--no-ff', '-qm', 'Promote maintenance', 'develop')
+    expect(preview()).toBe('No package version changes.')
+    expect(preview('--latest')).toBe(notes)
+  } finally {
+    rmSync(cwd, { recursive: true })
+  }
 })
 
 describe('GitHub release publication', () => {
