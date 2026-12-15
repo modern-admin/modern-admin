@@ -144,6 +144,20 @@ describe('assistant jobs', () => {
     expect(calls).toBe(2)
   })
 
+  test('a stalled delivery terminates abandoned work without repeating tools', async () => {
+    const { service, aiTaskStore, send, job } = fixture()
+    const { taskId } = await send()
+    expect(await service.failStalledChatJob(job())).toBe(false)
+    await aiTaskStore.claim(taskId)
+    expect(await service.failStalledChatJob(job())).toBe(true)
+    await expect(service.runChatJob(job())).rejects.toBeInstanceOf(ConflictException)
+    expect(await aiTaskStore.get(taskId)).toMatchObject({ status: 'failed' })
+
+    const pending = await send()
+    expect(await service.failStalledChatJob(job(1), true)).toBe(true)
+    expect(await aiTaskStore.get(pending.taskId)).toMatchObject({ status: 'failed' })
+  })
+
   test('a cancellation during generation blocks late dashboard writes and completion', async () => {
     const { service, aiTaskStore, configStore, send, job } = fixture(async ({ tools }) => {
       await aiTaskStore.updateStatus(job().taskId, { status: 'cancelled' })
@@ -229,6 +243,20 @@ describe('assistant jobs', () => {
     await expect(service.dashboardReview(taskId, manager, 'apply')).rejects.toBeInstanceOf(
       ForbiddenException,
     )
+  })
+
+  test('a failed dashboard write releases the decision so the draft can be discarded', async () => {
+    const { service, configStore, send, job } = reviewFixture()
+    const { taskId } = await send(uuidv7(), manager)
+    await service.runChatJob(job())
+    const compareAndSet = configStore.compareAndSet!.bind(configStore)
+    configStore.compareAndSet = (...args) => {
+      if (args[0] === 'global') throw new Error('Write failed')
+      return compareAndSet(...args)
+    }
+    await expect(service.dashboardReview(taskId, manager, 'apply')).rejects.toThrow('Write failed')
+    expect((await service.dashboardReview(taskId, manager, 'discard')).status).toBe('discarded')
+    expect(await configStore.get('global', null, 'dashboard:v1')).toBeUndefined()
   })
 
   test('does not request confirmation when a turn leaves no changes', async () => {

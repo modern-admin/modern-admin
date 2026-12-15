@@ -149,16 +149,21 @@ export async function reviewDashboard(
               : 'stale'
     if (action) {
       if (status !== (action === 'undo' ? 'applied' : 'pending')) throw new ConflictException()
-      // Reserve the one decision before writing. A failed apply may be retried
-      // against the same snapshot, but cannot race a successful discard.
+      // Only the request that reserved the decision may write the dashboard
+      // or release the reservation if the write fails.
       if (action !== 'undo') {
-        if (decision === undefined) await replace(store, userId, decisionKey, undefined, action)
-        else if (decision !== action) throw new ConflictException()
+        if (decision !== undefined && decision !== 'open') throw new ConflictException()
+        await replace(store, userId, decisionKey, decision, action)
       }
       if (action === 'discard') status = 'discarded'
       else {
         const target = action === 'apply' ? applied : undone
-        await replace(store, null, key, raw, target)
+        try {
+          await replace(store, null, key, raw, target)
+        } catch (error) {
+          if (action === 'apply') await replace(store, userId, decisionKey, 'apply', 'open')
+          throw error
+        }
         analytics?.dashboardSaved(target.charts)
         status = action === 'apply' ? 'applied' : 'undone'
       }

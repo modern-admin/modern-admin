@@ -363,6 +363,27 @@ export class AiAssistantService {
     )
   }
 
+  // BullMQ can redeliver after a worker loses its lock. An abandoned run
+  // may already have executed tools, so fail it without running them twice.
+  async failStalledChatJob(data: AiAssistantChatJobData, terminal = false): Promise<boolean> {
+    const store = this.requireTaskStore()
+    const task = await store.get(data.taskId)
+    if (task?.kind !== AI_ASSISTANT_CHAT_JOB) return false
+    if (task.status !== 'running' && !(terminal && task.status === 'pending')) return false
+    const error = translate(
+      data.locale,
+      'aiAssistant:taskFailed',
+      undefined,
+      this.options.serverLocales,
+    )
+    const updated = await store.updateStatus(data.taskId, {
+      status: 'failed',
+      expectedStatus: [task.status],
+      error,
+    })
+    return updated.status === 'failed'
+  }
+
   async runChatJob(
     data: AiAssistantChatJobData,
     willRetry = false,
