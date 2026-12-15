@@ -1,5 +1,11 @@
 # @modern-admin/create
 
+## 0.16.2
+
+### Patch Changes
+
+- [#183](https://github.com/modern-admin/modern-admin/pull/183) [`05dcfa2`](https://github.com/modern-admin/modern-admin/commit/05dcfa2f89e18d9f7fdd096f1c1d5dd88757cbe8) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Use the version of each UI package when configuring a host on the current release line. This supports releases where framework packages have different patch versions.
+
 ## 0.16.1
 
 ### Patch Changes
