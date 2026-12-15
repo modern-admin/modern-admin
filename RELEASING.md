@@ -16,6 +16,9 @@ feature or fix PRs
                                       |
                                       v
                                   npm publish
+                                      |
+                                      v
+                                GitHub release
 ```
 
 `develop` is the integration branch. `main` contains approved release
@@ -109,11 +112,46 @@ skipped, which makes retrying an interrupted release safe.
 Published packages are available from the
 [`@modern-admin` npm organization](https://www.npmjs.com/org/modern-admin).
 
+## GitHub Releases
+
+After npm publication succeeds or Changesets confirms that all versions are
+already published, a separate job creates one
+[GitHub release](https://github.com/modern-admin/modern-admin/releases) per
+promotion with package version changes. Only that job gets `contents: write`
+in the release workflow. It uses the built-in GitHub token and has no access to
+the `npm-production` environment.
+
+The tag points to the merge commit on `main`. Its name uses the highest new
+package version. For example, a promotion of `core@0.16.1` and `create@0.16.2`
+gets `v0.16.2`. The notes combine the package changelogs since the first parent
+of the merge, remove duplicate entries and link each updated package to its
+exact npm version. Pushes without package version changes produce no release.
+
+To preview the latest versioned promotion locally, fetch the history and run
+the script without credentials or writes.
+
+```bash
+git fetch origin main
+bun scripts/github-release.ts origin/main --latest
+```
+
+To create the first release for packages already on npm, select **Actions →
+Release → Run workflow** on `main` after the workflow has landed there.
+A manual run performs the usual verification and npm checks, then finds the
+most recent version change along the first-parent history of `main`. This
+preserves the original release commit even after a CI-only promotion.
+
 ## Failed or defective releases
 
 If publication fails because of a transient infrastructure or registry error,
 maintainers rerun the same release workflow. A retry does not require another
 version bump, and already-published packages are skipped.
+
+If only GitHub publication failed, rerun the failed job. A matching tag can
+be reused, and an existing release is left untouched. If the tag points to
+another commit, the job fails without moving it. If GitHub blocks creating a
+historical tag because workflow files changed, a maintainer with the required
+permissions can create the tag at the exact SHA from the preview and retry.
 
 Published versions are never overwritten. If a release contains a product
 defect, the fix follows the normal pull-request flow through `develop` and is
@@ -128,3 +166,4 @@ published as a new patch release.
 - [ ] The release pull request is merged with a merge commit.
 - [ ] The release workflow completes successfully.
 - [ ] Published versions are visible on npm.
+- [ ] The GitHub release lists the updated packages and points to the expected merge.
