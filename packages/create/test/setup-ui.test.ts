@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { patchStaticUiModule, setupUi } from '../src/setup-ui.js'
+import { frameworkVersions } from '../src/framework-versions.js'
 
 const MODULE = `import { Module } from '@nestjs/common'
 import { ModernAdminStaticUiModule } from '@modern-admin/nest'
@@ -138,6 +139,19 @@ describe('setupUi', () => {
 
     const module = await readFile(join(cwd, 'src', 'app.module.ts'), 'utf8')
     expect(module).toContain("webPackage: './ui'")
+  })
+
+  test('uses individual package versions for a host on the bundled release line', async () => {
+    const web = `^${frameworkVersions['@modern-admin/web']}`
+    await writeFile(
+      join(cwd, 'package.json'),
+      JSON.stringify({ name: 'fresh-host', dependencies: { '@modern-admin/web': web } }),
+    )
+    await setupUi({ cwd })
+    const { dependencies } = JSON.parse(await readFile(join(cwd, 'package.json'), 'utf8'))
+    expect(dependencies['@modern-admin/web']).toBe(web)
+    expect(dependencies['@modern-admin/ui']).toBe(`^${frameworkVersions['@modern-admin/ui']}`)
+    expect(dependencies['@modern-admin/react']).toBe(`^${frameworkVersions['@modern-admin/react']}`)
   })
 
   test('uses each UI package release version when the host has no framework dependencies', async () => {

@@ -596,6 +596,8 @@ const patchPackageJson = async (
   const dependencies = stringRecord(pkg, 'dependencies')
   const devDependencies = stringRecord(pkg, 'devDependencies')
   const range = modernAdminRange(pkg)
+  const release = /^([~^]?)(\d+\.\d+)\.\d+$/.exec(range ?? '')
+  const templateRelease = frameworkVersions['@modern-admin/create'].split('.').slice(0, 2).join('.')
   const addedDependencies: string[] = []
   const addedDevDependencies: string[] = []
   const changedScripts: string[] = []
@@ -614,7 +616,13 @@ const patchPackageJson = async (
   }
 
   for (const name of ['@modern-admin/react', '@modern-admin/ui', '@modern-admin/web'] as const) {
-    addDependency(dependencies, addedDependencies, name, range ?? `^${frameworkVersions[name]}`)
+    // Packages in the bundled release can have different patch versions.
+    // Keep an older host's requested release line when using this CLI with it.
+    const version =
+      range && release?.[2] !== templateRelease
+        ? range
+        : `${release?.[1] ?? '^'}${frameworkVersions[name]}`
+    addDependency(dependencies, addedDependencies, name, version)
   }
   for (const [name, version] of Object.entries(UI_RUNTIME_DEPENDENCIES)) {
     addDependency(dependencies, addedDependencies, name, version)
