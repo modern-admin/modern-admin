@@ -14,13 +14,15 @@ bun run install-browsers   # one-time chromium download
 bun run docker:up
 
 # Apply Prisma migrations
-bun run --cwd apps/api-prisma prisma:migrate
+bun run db:migrate
+bun run db:generate
 ```
 
 `bun run docker:up` provisions Postgres on port 5432 and Redis on 6379.
 The `SEED_DEMO=1` env var (set by the Playwright `webServer` config)
 populates the same row volumes the legacy in-memory adapter used to
-ship — re-runs are idempotent (`upsert` by deterministic UUID).
+ship — re-runs are idempotent (`upsert` by deterministic UUID). The Playwright
+server skips the sample dashboard so tests can control their own layouts.
 
 If your platform isn't supported by the bundled Playwright chromium build
 (e.g. pre-release Ubuntu), set `PLAYWRIGHT_CHANNEL=chrome` (or `chromium`)

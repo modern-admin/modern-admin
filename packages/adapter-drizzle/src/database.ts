@@ -1,3 +1,4 @@
+import { getTableName } from 'drizzle-orm'
 import { BaseDatabase } from '@modern-admin/core'
 import { DrizzleResource } from './resource.js'
 import type { DrizzleDatabaseConfig, DrizzleTable } from './types.js'
@@ -48,6 +49,8 @@ export class DrizzleDatabase extends BaseDatabase {
     for (const tableKey of Object.keys(schema)) {
       const table = schema[tableKey]
       if (!looksLikeTable(table)) continue
+      if (['ma_analytics_rollup', 'ma_analytics_state'].includes(getTableName(table as never)))
+        continue
       const cfg = overrides?.[tableKey] ?? {}
       out.push(
         new DrizzleResource({

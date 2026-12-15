@@ -1,11 +1,24 @@
 import * as React from 'react'
-import { Plus, Database, BarChart2, FolderPlus, Pencil, Trash2 } from 'lucide-react'
 import {
+  Plus,
+  Database,
+  BarChart2,
+  FolderPlus,
+  Pencil,
+  Trash2,
+  LayoutGrid,
+  Check,
+  X,
+} from 'lucide-react'
+import {
+  Alert,
+  AlertDescription,
   Button,
   Card,
   CardContent,
   CardHeader,
   CardTitle,
+  cn,
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -26,6 +39,8 @@ import { useDialogs } from '../dialogs.js'
 import type { ChartWidgetProps } from '../components/chart-widget.js'
 import { ChartBuilderDialog } from '../components/chart-builder-dialog.js'
 import { GroupSettingsDialog } from '../components/group-settings-dialog.js'
+import { DashboardGrid } from '../components/dashboard-grid.js'
+import { dashboardLayout, type Tile } from '../dashboard/layout.js'
 import { MoveChartDialog } from '../components/move-chart-dialog.js'
 import type { ChartDef, ChartGroup } from '@modern-admin/core'
 
@@ -39,7 +54,7 @@ const ChartWidgetImpl = React.lazy(() =>
 
 function LazyChartWidget(props: ChartWidgetProps): React.ReactElement {
   return (
-    <React.Suspense fallback={<Skeleton className="h-[320px] w-full rounded-md" />}>
+    <React.Suspense fallback={<Skeleton className="h-full min-h-28 w-full rounded-md" />}>
       <ChartWidgetImpl {...props} />
     </React.Suspense>
   )
@@ -54,11 +69,20 @@ export function HomePage(): React.ReactElement {
   // Use server-backed store so charts persist across devices/browsers.
   // Falls back gracefully when configStore is not configured server-side.
   const serverStore = React.useMemo(() => new ServerDashboardStore(adminClient), [adminClient])
-  const { charts, groups, addChart, updateChart, removeChart, addGroup, updateGroup, removeGroup } =
-    useDashboardCharts({
-      userId: user?.id ?? null,
-      store: serverStore,
-    })
+  const {
+    charts,
+    groups,
+    addChart,
+    updateChart,
+    removeChart,
+    addGroup,
+    updateGroup,
+    removeGroup,
+    saveLayout,
+  } = useDashboardCharts({
+    userId: user?.id ?? null,
+    store: serverStore,
+  })
 
   // Only show resources explicitly visible in navigation (same rule as sidebar).
   const navResources = React.useMemo(
@@ -115,6 +139,25 @@ export function HomePage(): React.ReactElement {
 
   const activeGroup = activeGroupId ? (groups.find((g) => g.id === activeGroupId) ?? null) : null
 
+  const layout = React.useMemo(() => dashboardLayout(visibleCharts), [visibleCharts])
+  const [draft, setDraft] = React.useState<Tile[] | null>(null)
+  const [saving, setSaving] = React.useState(false)
+  const [saveError, setSaveError] = React.useState(false)
+  React.useEffect(() => setDraft(null), [layout])
+  const commitLayout = async (): Promise<void> => {
+    if (!draft) return
+    setSaving(true)
+    setSaveError(false)
+    try {
+      await saveLayout(draft)
+      setDraft(null)
+    } catch {
+      setSaveError(true)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleDeleteChart = async (chart: ChartDef): Promise<void> => {
     const ok = await dialogs.confirm({
       title: t('chart:deleteChartConfirm'),
@@ -144,21 +187,66 @@ export function HomePage(): React.ReactElement {
     <div className="space-y-3 sm:space-y-6">
       {/* ── Dashboard charts ──────────────────────────────────────── */}
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between p-3 pb-2 space-y-0 gap-2 sm:p-6 sm:pb-2">
+        <CardHeader
+          className={cn(
+            'flex flex-row flex-wrap items-center justify-between gap-2 p-3 pb-2 sm:p-6 sm:pb-2',
+            draft && 'sticky top-0 z-10 rounded-t-lg bg-card',
+          )}
+        >
           <CardTitle>{t('chart:dashboard')}</CardTitle>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="outline" onClick={() => setGroupDialog('new')}>
-              <FolderPlus className="size-4" />
-              <span className="hidden sm:inline ml-1.5">{t('chart:addGroup')}</span>
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => setBuilding(true)}
-              disabled={navResources.length === 0}
-            >
-              <Plus className="size-4" />
-              <span className="hidden sm:inline ml-1.5">{t('chart:addChart')}</span>
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {draft ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={saving}
+                  onClick={() => setDraft(null)}
+                >
+                  <X data-icon="inline-start" />
+                  {t('common:cancel')}
+                </Button>
+                <Button size="sm" loading={saving} onClick={() => void commitLayout()}>
+                  <Check data-icon="inline-start" />
+                  {t('common:save')}
+                </Button>
+              </>
+            ) : (
+              <>
+                {!!layout.length && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={t('dashboard:editLayout')}
+                    onClick={() => {
+                      setSaveError(false)
+                      setDraft(layout)
+                    }}
+                  >
+                    <LayoutGrid data-icon="inline-start" />
+                    <span className="hidden sm:inline">{t('dashboard:editLayout')}</span>
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={t('chart:addGroup')}
+                  onClick={() => setGroupDialog('new')}
+                >
+                  <FolderPlus className="size-4" />
+                  <span className="hidden sm:inline ml-1.5">{t('chart:addGroup')}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  aria-label={t('chart:addChart')}
+                  onClick={() => setBuilding(true)}
+                  disabled={navResources.length === 0}
+                >
+                  <Plus className="size-4" />
+                  <span className="hidden sm:inline ml-1.5">{t('chart:addChart')}</span>
+                </Button>
+              </>
+            )}
           </div>
         </CardHeader>
         <CardContent className="p-3 pt-0 sm:p-6 sm:pt-0">
@@ -167,12 +255,12 @@ export function HomePage(): React.ReactElement {
               <div className="flex items-end justify-between gap-2">
                 <TabsList className="flex-1">
                   {groups.map((g) => (
-                    <TabsTrigger key={g.id} value={g.id}>
+                    <TabsTrigger disabled={!!draft} key={g.id} value={g.id}>
                       {g.name}
                     </TabsTrigger>
                   ))}
                 </TabsList>
-                {activeGroup && (
+                {activeGroup && !draft && (
                   <div className="mb-1 flex shrink-0 items-center gap-1">
                     <Button
                       size="sm"
@@ -209,19 +297,34 @@ export function HomePage(): React.ReactElement {
               </EmptyHeader>
             </Empty>
           ) : (
-            <div className="grid gap-3 grid-cols-1 sm:gap-4 md:grid-cols-2">
-              {visibleCharts.map((c) => (
-                <div key={c.id} className={c.width === 'full' ? 'md:col-span-2' : undefined}>
+            <>
+              {draft && (
+                <p className="mb-3 text-sm text-muted-foreground">{t('dashboard:layoutHint')}</p>
+              )}
+              {draft && saveError && (
+                <Alert className="mb-3" variant="destructive">
+                  <AlertDescription>{t('dashboard:layoutError')}</AlertDescription>
+                </Alert>
+              )}
+              <DashboardGrid
+                charts={visibleCharts}
+                tiles={draft ?? layout}
+                editing={!!draft}
+                saving={saving}
+                onChange={setDraft}
+                renderChart={(c, fill) => (
                   <LazyChartWidget
                     config={c}
+                    fill={fill}
+                    editingLayout={!!draft}
                     onEdit={() => setEditingId(c.id)}
                     onDelete={() => void handleDeleteChart(c)}
                     onMove={() => setMovingChart(c)}
                     onUpdate={(input) => updateChart(c.id, input)}
                   />
-                </div>
-              ))}
-            </div>
+                )}
+              />
+            </>
           )}
         </CardContent>
       </Card>
@@ -313,9 +416,10 @@ export function HomePage(): React.ReactElement {
         <MoveChartDialog
           groups={groups}
           initialGroupId={movingChart.groupId}
-          initialOrder={movingChart.order}
-          onSave={({ groupId, order }) => {
-            updateChart(movingChart.id, { ...movingChart, groupId, order })
+          onSave={({ groupId }) => {
+            if (groupId !== (movingChart.groupId ?? firstGroupId)) {
+              updateChart(movingChart.id, { ...movingChart, groupId, layout: undefined, order: 0 })
+            }
             setMovingChart(null)
           }}
           onClose={() => setMovingChart(null)}

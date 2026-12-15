@@ -1,5 +1,28 @@
 # @modern-admin/create
 
+## 0.16.2
+
+### Patch Changes
+
+- [#183](https://github.com/modern-admin/modern-admin/pull/183) [`05dcfa2`](https://github.com/modern-admin/modern-admin/commit/05dcfa2f89e18d9f7fdd096f1c1d5dd88757cbe8) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Use the version of each UI package when configuring a host on the current release line. This supports releases where framework packages have different patch versions.
+
+## 0.16.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @modern-admin/system-drizzle@0.16.1
+  - @modern-admin/system-prisma@0.16.1
+
+## 0.16.0
+
+### Patch Changes
+
+- [#177](https://github.com/modern-admin/modern-admin/pull/177) [`0c3c16e`](https://github.com/modern-admin/modern-admin/commit/0c3c16e88a0a514e2b8f6cb0cc285459786039b4) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Add opt-in daily and hourly dashboard rollups, scheduled backfill, scoped reads and targeted invalidation. To persist rollups, apply the new MaAnalyticsState and MaAnalyticsRollup models or the corresponding Drizzle tables and pass the system analyticsRollupStore to Modern Admin.
+- Updated dependencies [[`605916e`](https://github.com/modern-admin/modern-admin/commit/605916e1a385e6d7a3ae1b203a2d9a88060a78a1), [`0c3c16e`](https://github.com/modern-admin/modern-admin/commit/0c3c16e88a0a514e2b8f6cb0cc285459786039b4)]:
+  - @modern-admin/system-drizzle@0.16.0
+  - @modern-admin/system-prisma@0.16.0
+
 ## 0.15.2
 
 ### Patch Changes

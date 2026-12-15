@@ -1,15 +1,25 @@
-// Time-series UI helpers — bucket fill, tick formatting, label formatting.
-// All zero-fill happens here on the client side (req: "Заполнение нулями
-// должно быть только в ui, вне зависимости от адаптеров"). Adapters return
-// only buckets that have data; the UI fabricates the rest at value 0 so
-// charts don't have visual gaps.
+import { subdayMillis, truncateDate, type ChartDef } from '@modern-admin/core'
+import type { TimeSeriesSeries, TimeSeriesStep } from '../client.js'
 
-import type { TimeSeriesPoint, TimeSeriesSeries, TimeSeriesStep } from '../client.js'
+export { chartStep, shortSteps } from '@modern-admin/core'
+export type MissingValues = NonNullable<ChartDef['missingValues']>
+export interface DisplayPoint {
+  date: string
+  value: number | null
+}
 
-/** Generate a continuous sequence of `YYYY-MM-DD` bucket keys spanning [from, to]. */
+/** Generate a continuous sequence of UTC bucket keys spanning [from, to]. */
 export function generateBuckets(fromIso: string, toIso: string, step: TimeSeriesStep): string[] {
   if (step === 'all') return [fromIso.slice(0, 10)]
   const out: string[] = []
+  const ms = subdayMillis(step)
+  if (ms) {
+    const last = Date.parse(toIso) + (toIso.includes('T') ? 0 : 86400000 - 1)
+    const first = Math.floor(Date.parse(fromIso) / ms) * ms
+    if ((last - first) / ms > 5001) throw new RangeError('Too many chart buckets')
+    for (let time = first; time <= last; time += ms) out.push(new Date(time).toISOString())
+    return out
+  }
   const cur = startOf(new Date(fromIso), step)
   const end = startOf(new Date(toIso), step)
   while (cur.getTime() <= end.getTime()) {
@@ -19,26 +29,29 @@ export function generateBuckets(fromIso: string, toIso: string, step: TimeSeries
   return out
 }
 
-/**
- * Zero-fill every series so each one has a value for every bucket in the
- * resolved date range. Missing buckets become `value: 0` rather than gaps,
- * which Recharts renders as flat segments instead of breaks.
- */
+export function alignPoints(
+  series: TimeSeriesSeries,
+  buckets: readonly string[],
+  missing: MissingValues,
+): DisplayPoint[] {
+  const map = new Map(series.points.map((p) => [p.date, p.value]))
+  let last: number | null = null
+  return buckets.map((date) => {
+    const value = map.get(date)
+    if (value != null) last = value
+    return { date, value: value ?? (missing === 'zero' ? 0 : missing === 'previous' ? last : null) }
+  })
+}
+
 export function fillTimeSeries(
   series: TimeSeriesSeries[],
-  fromIso: string,
-  toIso: string,
+  from: string,
+  to: string,
   step: TimeSeriesStep,
-): TimeSeriesSeries[] {
-  const buckets = generateBuckets(fromIso, toIso, step)
-  return series.map((s) => {
-    const map = new Map(s.points.map((p) => [p.date, p.value]))
-    const points: TimeSeriesPoint[] = buckets.map((date) => ({
-      date,
-      value: map.get(date) ?? 0,
-    }))
-    return { key: s.key, points }
-  })
+  missing: MissingValues = 'zero',
+) {
+  const buckets = generateBuckets(from, to, step)
+  return series.map((s) => ({ key: s.key, points: alignPoints(s, buckets, missing) }))
 }
 
 /**
@@ -46,9 +59,28 @@ export function fillTimeSeries(
  * day/week → DD.MM, month → MM.YYYY, year → YYYY.
  */
 export function makeTickFormatter(step: TimeSeriesStep, locale = 'en-US'): (iso: string) => string {
-  const dayMonth = new Intl.DateTimeFormat(locale, { day: '2-digit', month: '2-digit' })
-  const monthYear = new Intl.DateTimeFormat(locale, { month: '2-digit', year: 'numeric' })
-  const year = new Intl.DateTimeFormat(locale, { year: 'numeric' })
+  if (subdayMillis(step)) {
+    const time = new Intl.DateTimeFormat(locale, {
+      timeZone: 'UTC',
+      hourCycle: 'h23',
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(step === 'second' ? { second: '2-digit' } : {}),
+      ...(step === 'hour' ? { day: '2-digit', month: '2-digit' } : {}),
+    })
+    return (iso) => time.format(new Date(iso))
+  }
+  const dayMonth = new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    day: '2-digit',
+    month: '2-digit',
+  })
+  const monthYear = new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    month: '2-digit',
+    year: 'numeric',
+  })
+  const year = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', year: 'numeric' })
   return (iso: string): string => {
     const d = new Date(iso)
     if (step === 'year') return year.format(d)
@@ -65,21 +97,39 @@ export function makeLabelFormatter(
   step: TimeSeriesStep,
   locale = 'en-US',
 ): (iso: string) => string {
+  if (subdayMillis(step)) {
+    const time = new Intl.DateTimeFormat(locale, {
+      timeZone: 'UTC',
+      dateStyle: 'medium',
+      timeStyle: 'medium',
+      hourCycle: 'h23',
+    })
+    return (iso) => time.format(new Date(iso)) + ' UTC'
+  }
   const fullDay = new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
     day: '2-digit',
     month: 'long',
     year: 'numeric',
   })
-  const monthYear = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric' })
-  const year = new Intl.DateTimeFormat(locale, { year: 'numeric' })
-  const shortDay = new Intl.DateTimeFormat(locale, { day: '2-digit', month: 'short' })
+  const monthYear = new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    month: 'long',
+    year: 'numeric',
+  })
+  const year = new Intl.DateTimeFormat(locale, { timeZone: 'UTC', year: 'numeric' })
+  const shortDay = new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    day: '2-digit',
+    month: 'short',
+  })
   return (iso: string): string => {
     const d = new Date(iso)
     if (step === 'year') return year.format(d)
     if (step === 'month') return monthYear.format(d)
     if (step === 'week') {
       const end = new Date(d)
-      end.setDate(end.getDate() + 6)
+      end.setUTCDate(end.getUTCDate() + 6)
       return `${shortDay.format(d)} – ${shortDay.format(end)}`
     }
     return fullDay.format(d)
@@ -93,17 +143,7 @@ function ymd(d: Date): string {
 }
 
 function startOf(d: Date, step: TimeSeriesStep): Date {
-  const out = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()))
-  if (step === 'week') {
-    // Monday-anchored week.
-    const dow = (out.getUTCDay() + 6) % 7
-    out.setUTCDate(out.getUTCDate() - dow)
-  } else if (step === 'month') {
-    out.setUTCDate(1)
-  } else if (step === 'year') {
-    out.setUTCMonth(0, 1)
-  }
-  return out
+  return new Date(truncateDate(d, step))
 }
 
 function advance(d: Date, step: TimeSeriesStep): void {

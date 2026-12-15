@@ -1,3 +1,4 @@
+import { analyticsOptionsZ } from '../analytics/rollup.js'
 import { z } from 'zod'
 import { propertyOptionsZ, type PropertyOptions } from './property-options.js'
 import { actionOptionsZ } from './action-options.js'
@@ -131,6 +132,7 @@ export const resourceOptionsZ = z.object({
    * list/show/http, 60s for search).
    */
   cache: cacheOptionsZ.optional(),
+  analytics: analyticsOptionsZ.optional(),
 })
 
 export type ResourceOptions = Omit<z.infer<typeof resourceOptionsZ>, 'properties'> & {

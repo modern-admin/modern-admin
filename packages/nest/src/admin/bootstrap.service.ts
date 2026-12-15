@@ -8,11 +8,12 @@
 // `ModernAdmin` instance so user method bodies can rely on `this.admin`
 // / `this.resource` from the very first invocation.
 
-import { Inject, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common'
+import { Inject, Injectable, Logger, Optional, type OnApplicationBootstrap } from '@nestjs/common'
 import { HttpAdapterHost } from '@nestjs/core'
 import type { BaseResource, ModernAdmin } from '@modern-admin/core'
 import { MODERN_ADMIN, MODERN_ADMIN_OPTIONS } from '../tokens.js'
 import type { ModernAdminModuleOptions } from '../module.js'
+import { AnalyticsScheduler } from '../analytics-scheduler.js'
 import { AdminControllerScanner } from './scanner.js'
 
 @Injectable()
@@ -24,6 +25,7 @@ export class ModernAdminBootstrapService implements OnApplicationBootstrap {
     @Inject(MODERN_ADMIN_OPTIONS) private readonly options: ModernAdminModuleOptions,
     private readonly scanner: AdminControllerScanner,
     private readonly adapterHost: HttpAdapterHost,
+    @Optional() @Inject(AnalyticsScheduler) private readonly analytics?: AnalyticsScheduler,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -59,6 +61,9 @@ export class ModernAdminBootstrapService implements OnApplicationBootstrap {
         controller.resource = added[i] as BaseResource
       })
     }
+
+    // Resource discovery may await seeding. Start only after registration.
+    this.analytics?.start()
 
     // The host chooses the telemetry implementation. Keep it off the hot path
     // and isolate bootstrap from adapter failures.

@@ -17,6 +17,7 @@
 //     group (cascade-removes its charts).
 //   • Move a chart between groups through the row "…" dropdown.
 
+import { uuidv7 } from '@modern-admin/core'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
 const API_URL = process.env.E2E_API_URL ?? 'http://localhost:3001'
@@ -38,7 +39,7 @@ async function resetDashboard(request: APIRequestContext): Promise<void> {
  */
 function makeChartDef(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
   return {
-    id: crypto.randomUUID(),
+    id: uuidv7(),
     title: 'Fixture chart',
     resource: 'posts',
     visualisation: 'area',
@@ -59,7 +60,7 @@ function makeChartDef(overrides: Partial<Record<string, unknown>> = {}): Record<
 
 function makeGroup(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
   return {
-    id: crypto.randomUUID(),
+    id: uuidv7(),
     name: 'Group',
     order: 0,
     createdAt: '2024-01-01T00:00:00.000Z',
@@ -130,9 +131,9 @@ test.describe('Dashboard chart builder — UI', () => {
     await expect(page.getByRole('button', { name: /^Add group$/ })).toBeVisible()
   })
 
-  test('renders builder tooltips outside the scroll-clipped dialog', async ({ page }) => {
+  test('renders group order tooltips outside the scroll-clipped dialog', async ({ page }) => {
     await page.goto('/')
-    await page.getByRole('button', { name: /^Add chart$/ }).click()
+    await page.getByRole('button', { name: /^Add group$/ }).click()
     await page.setViewportSize({ width: 375, height: 812 })
 
     const dialog = page.getByRole('dialog')
@@ -371,9 +372,278 @@ test.describe('Dashboard chart builder — UI', () => {
     await expect(page.getByText('Roaming Chart')).toBeVisible()
   })
 
+  test('moves the grabbed tile with the pointer and animates a displaced neighbor', async ({
+    page,
+    request,
+  }) => {
+    await seedDashboard(request, {
+      charts: [
+        makeChartDef({ title: 'First chart', visualisation: 'kpi', step: 'all' }),
+        makeChartDef({ title: 'Second chart', visualisation: 'kpi', step: 'all', order: 1 }),
+      ],
+    })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Edit layout' }).click()
+    const grid = page.locator('[data-slot=dashboard-grid]')
+    const cell = (await grid.boundingBox())!.width / 12
+    const moving = grid.locator('[data-dragging=true]')
+    const first = page.getByRole('button', { name: 'Move First chart' })
+    const second = page.getByRole('button', { name: 'Move Second chart' })
+    const secondTile = grid.locator('[data-slot=dashboard-tile]').filter({ has: second })
+    await secondTile.evaluate((tile) => {
+      tile.addEventListener('transitionrun', (event) => {
+        if (
+          event instanceof TransitionEvent &&
+          event.target === tile &&
+          event.propertyName === 'transform'
+        ) {
+          tile.setAttribute('data-position-transition', '')
+        }
+      })
+    })
+
+    const initial = (await first.boundingBox())!
+    const pointer = { x: initial.x + 24, y: initial.y + 20 }
+    await page.mouse.move(pointer.x, pointer.y)
+    await page.mouse.down()
+    const destination = grid.locator('[data-slot=dashboard-drop-target]')
+    const snappedStart = (await destination.boundingBox())!.x
+    await page.mouse.move(pointer.x + cell * 0.3, pointer.y)
+    await expect.poll(async () => (await first.boundingBox())!.x).toBeGreaterThan(initial.x + 5)
+    expect((await destination.boundingBox())!.x).toBeCloseTo(snappedStart, 0)
+
+    await page.mouse.move(pointer.x + cell * 5.7, pointer.y, { steps: 5 })
+    await expect(secondTile).toHaveAttribute('data-position-transition', '')
+    await expect(moving).toHaveCount(1)
+    await expect
+      .poll(async () => (await destination.boundingBox())!.x)
+      .toBeGreaterThan(snappedStart + cell * 5.9)
+    await page.mouse.up()
+    await expect(destination).toHaveCount(0)
+    await expect
+      .poll(async () => (await first.boundingBox())!.x)
+      .toBeGreaterThan(initial.x + cell * 5.9)
+    await expect.poll(async () => (await second.boundingBox())!.x).toBeCloseTo(initial.x, 0)
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(secondTile).toHaveCSS('transition-property', 'none')
+    const dropped = (await first.boundingBox())!
+    await page.mouse.move(dropped.x + 24, dropped.y + 20)
+    await page.mouse.down()
+    // A one-pixel wobble across the midpoint must not displace the neighbor.
+    const beforeWobble = (await destination.boundingBox())!.x
+    await page.mouse.move(dropped.x + 24 - cell / 2 - 1, dropped.y + 20)
+    await expect.poll(async () => (await first.boundingBox())!.x).toBeLessThan(dropped.x - cell / 2)
+    expect((await destination.boundingBox())!.x).toBeCloseTo(beforeWobble, 0)
+    await page.mouse.move(pointer.x, pointer.y, { steps: 5 })
+    await expect.poll(async () => (await first.boundingBox())!.x).toBeCloseTo(initial.x, 0)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(destination).toHaveCount(0)
+    await expect.poll(async () => (await first.boundingBox())!.x).toBeCloseTo(dropped.x, 0)
+  })
+
+  test('settles diagonally from the release point without jumping toward the grid origin', async ({
+    page,
+    request,
+  }) => {
+    await seedDashboard(request, {
+      charts: [makeChartDef({ title: 'Drag', layout: { x: 1, y: 1, w: 4, h: 4 } })],
+    })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Edit layout' }).click()
+    const tile = page.locator('[data-slot=dashboard-tile]')
+    const initial = (await tile.boundingBox())!
+    const column = initial.width / 4
+    const row = initial.height / 4
+    const x = initial.x + 24
+    const y = initial.y + 24
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 1.75 * column, y + 1.75 * row)
+    await expect
+      .poll(async () => (await tile.boundingBox())!.x)
+      .toBeGreaterThan(initial.x + 1.7 * column)
+
+    // Measure against the grid so scrolling cannot mask a one-frame reversal.
+    const trace = await tile.evaluateHandle((element) => {
+      const points: { x: number; y: number }[] = []
+      function sample() {
+        const grid = element.parentElement!.getBoundingClientRect()
+        const rect = element.getBoundingClientRect()
+        points.push({ x: rect.x - grid.x, y: rect.y - grid.y })
+      }
+      sample()
+      const finished = new Promise<void>((resolve) => {
+        element.addEventListener(
+          'pointerup',
+          () => {
+            function frame() {
+              sample()
+              if (element.getAnimations().length) requestAnimationFrame(frame)
+              else resolve()
+            }
+            requestAnimationFrame(frame)
+          },
+          { once: true },
+        )
+      })
+      return { points, finished }
+    })
+    await page.mouse.up()
+    const points = await trace.evaluate(async ({ points, finished }) => {
+      await finished
+      return points
+    })
+    for (let i = 1; i < points.length; i++) {
+      expect(points[i]!.x).toBeGreaterThanOrEqual(points[i - 1]!.x - 0.5)
+      expect(points[i]!.y).toBeGreaterThanOrEqual(points[i - 1]!.y - 0.5)
+    }
+    expect(points.at(-1)!.x).toBeCloseTo(3 * column, 0)
+    expect(points.at(-1)!.y).toBeCloseTo(3 * row, 0)
+  })
+
+  test('resizing pushes the neighbor right until it runs out of columns', async ({
+    page,
+    request,
+  }) => {
+    await seedDashboard(request, {
+      charts: [
+        makeChartDef({ title: 'Growing', layout: { x: 0, y: 0, w: 4, h: 4 } }),
+        makeChartDef({ title: 'Neighbor', order: 1, layout: { x: 4, y: 0, w: 4, h: 4 } }),
+      ],
+    })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Edit layout' }).click()
+    const grid = page.locator('[data-slot=dashboard-grid]')
+    const column = (await grid.boundingBox())!.width / 12
+    const resize = page.getByRole('button', { name: 'Resize Growing' })
+    const neighbor = grid.locator('[data-slot=dashboard-tile]').filter({ hasText: 'Neighbor' })
+    const position = () =>
+      neighbor.evaluate((tile) => {
+        const bounds = tile.getBoundingClientRect()
+        const grid = tile.parentElement!.getBoundingClientRect()
+        return [Math.round(bounds.x - grid.x), Math.round(bounds.y - grid.y)]
+      })
+    await resize.scrollIntoViewIfNeeded()
+    const grip = (await resize.boundingBox())!
+    const grow = (steps: number) => page.mouse.move(grip.x + 12 + column * steps, grip.y + 12)
+    await grow(0)
+    await page.mouse.down()
+    await grow(2)
+    await expect.poll(position).toEqual([Math.round(6 * column), 0])
+    await grow(4)
+    await expect.poll(position).toEqual([Math.round(8 * column), 0])
+    await grow(5)
+    await expect.poll(position).toEqual([Math.round(8 * column), 4 * 56])
+    await grow(4)
+    await expect.poll(position).toEqual([Math.round(8 * column), 0])
+    await page.mouse.up()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Edit layout' })).toBeVisible()
+    const { dashboard } = await (await request.get(adminApi('/dashboard'))).json()
+    expect(dashboard.charts[1].layout).toEqual({ x: 8, y: 0, w: 4, h: 4 })
+  })
+
+  test('snaps drag and resize, cancels drafts and saves just the active group', async ({
+    page,
+    request,
+  }) => {
+    const current = uuidv7()
+    const other = uuidv7()
+    await seedDashboard(request, {
+      groups: [
+        makeGroup({ id: current, name: 'Sales' }),
+        makeGroup({ id: other, name: 'Support', order: 1 }),
+      ],
+      charts: [
+        makeChartDef({ title: 'Sales A', groupId: current }),
+        makeChartDef({ title: 'Sales B', groupId: current }),
+        makeChartDef({ title: 'Support C', groupId: other }),
+      ],
+    })
+    await page.goto('/')
+    const edit = page.getByRole('button', { name: 'Edit layout' })
+    await edit.click()
+    const resize = page.getByRole('button', { name: 'Resize Sales A' })
+    await resize.press('ArrowDown')
+    await expect(page.getByText('6 × 9')).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await edit.click()
+    await expect(page.getByText('6 × 8')).toHaveCount(2)
+    const grid = page.locator('[data-slot=dashboard-grid]')
+    const cell = (await grid.boundingBox())!.width / 12
+    const a = page.getByRole('button', { name: 'Move Sales A' })
+    const b = page.getByRole('button', { name: 'Move Sales B' })
+    const oldAX = (await a.boundingBox())!.x
+    const oldBX = (await b.boundingBox())!.x
+    await b.dragTo(a)
+    await expect.poll(async () => (await b.boundingBox())!.x).toBeCloseTo(oldAX, 0)
+    await expect.poll(async () => (await a.boundingBox())!.x).toBeCloseTo(oldBX, 0)
+    await resize.scrollIntoViewIfNeeded()
+    const grip = (await resize.boundingBox())!
+    await page.mouse.move(grip.x + 12, grip.y + 12)
+    await page.mouse.down()
+    await page.mouse.move(grip.x + 12 - cell * 2.1, grip.y + 12 - 60, { steps: 10 })
+    await page.mouse.up()
+    await expect(page.getByText('4 × 7')).toBeVisible()
+    await grid.screenshot({ path: 'playwright/.artifacts/dashboard-edit.png' })
+    await page.route('**/admin/api/dashboard', (route) => route.fulfill({ json: { ok: false } }), {
+      times: 1,
+    })
+    const save = page.getByRole('button', { name: 'Save', exact: true })
+    await save.click()
+    await expect(page.getByText(/Could not save the layout/)).toBeVisible()
+    await save.click()
+    await expect(edit).toBeVisible()
+    const { dashboard } = await (await request.get(adminApi('/dashboard'))).json()
+    expect(dashboard.charts[0].layout).toEqual({ x: 6, y: 0, w: 4, h: 7 })
+    expect(dashboard.charts[1].layout).toEqual({ x: 0, y: 0, w: 6, h: 8 })
+    expect(dashboard.charts[2].layout).toBeUndefined()
+    await page.reload()
+    await expect(grid.locator('[data-slot=card-title]').first()).toHaveText('Sales B')
+    await page.setViewportSize({ width: 375, height: 812 })
+    await expect
+      .poll(
+        async () => (await grid.locator('[data-slot=dashboard-tile]').first().boundingBox())!.width,
+      )
+      .toBeGreaterThan(300)
+    await expect(grid.locator('[data-slot=card-title]').last()).toHaveText('Sales A')
+  })
+
+  test('validates gauge limits and saves the chosen scale in the builder', async ({
+    page,
+    request,
+  }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Add chart' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.locator('#chart-order')).toHaveCount(0)
+    await dialog.getByRole('radio', { name: 'Gauge', exact: true }).click()
+    await dialog.locator('#chart-title').fill('Post target')
+    await selectTriggerById(page, 'chart-resource').click()
+    await pickOption(page, /^Posts/)
+    await selectTriggerById(page, 'chart-datefield').click()
+    await pickOption(page, 'Published At')
+    await dialog.locator('#chart-max').fill('0')
+    await dialog.getByRole('button', { name: 'Save chart' }).click()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await dialog.locator('#chart-max').fill('500')
+    await dialog.getByRole('button', { name: 'Save chart' }).click()
+    await expect(page.getByText('Post target')).toBeVisible()
+    const { dashboard } = await (await request.get(adminApi('/dashboard'))).json()
+    expect(dashboard.charts[0]).toMatchObject({
+      visualisation: 'gauge',
+      step: 'all',
+      scale: { min: 0, max: 500 },
+    })
+  })
+
   test('moves a chart between groups through the row dropdown', async ({ page, request }) => {
-    const alpha = crypto.randomUUID()
-    const beta = crypto.randomUUID()
+    const alpha = uuidv7()
+    const beta = uuidv7()
     await seedDashboard(request, {
       charts: [makeChartDef({ title: 'Movable Chart', groupId: alpha })],
       groups: [
@@ -404,5 +674,110 @@ test.describe('Dashboard chart builder — UI', () => {
     // Beta tab shows it.
     await tablist.getByRole('tab', { name: 'Beta' }).click()
     await expect(page.getByText('Movable Chart')).toBeVisible()
+  })
+  test('configures a monitoring timeline, validates thresholds and refreshes the rolling window', async ({
+    page,
+    request,
+  }) => {
+    const windows: number[] = []
+    await page.route('**/admin/api/timeseries', (route) => {
+      const q = route.request().postDataJSON()
+      windows.push(Date.parse(q.to))
+      const date = new Date(Math.floor(Date.parse(q.to) / 1000) * 1000).toISOString()
+      return route.fulfill({
+        json: { supported: true, series: [{ key: '__total__', points: [{ date, value: 1 }] }] },
+      })
+    })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Add chart' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('radio', { name: 'State timeline' }).click()
+    await dialog.locator('#chart-title').fill('Probe readings')
+    await dialog.locator('#chart-resource').click()
+    await pickOption(page, /^Posts/)
+    await dialog.locator('#chart-datefield').click()
+    await pickOption(page, 'Published At')
+    await dialog.locator('#chart-metric').click()
+    await pickOption(page, 'Last')
+    await dialog.locator('#chart-field').click()
+    await pickOption(page, /^Published$/)
+    await dialog.getByRole('radio', { name: '1 min', exact: true }).click()
+    await expect(dialog.locator('#chart-step')).toHaveText('Second')
+    await dialog.locator('#chart-refresh').click()
+    await pickOption(page, /^5/)
+    await dialog.getByRole('tab', { name: 'Display' }).click()
+    await dialog.getByRole('button', { name: 'Add threshold' }).click()
+    await dialog.getByRole('spinbutton', { name: 'Color thresholds' }).last().fill('1')
+    const save = dialog.getByRole('button', { name: 'Save chart' })
+    await save.click()
+    await expect(dialog.getByRole('alert')).toBeVisible()
+    await dialog.getByRole('spinbutton', { name: 'Color thresholds' }).last().fill('2')
+    await save.click()
+    await expect(page.locator('[data-slot=stateTimeline]')).toBeVisible()
+    const { dashboard } = await (await request.get(adminApi('/dashboard'))).json()
+    expect(dashboard.charts[0]).toMatchObject({
+      metric: 'last',
+      field: 'published',
+      step: 'second',
+      timeRange: { preset: '1m' },
+      refreshSeconds: 5,
+      missingValues: 'gap',
+      thresholds: { steps: [{ from: 1 }, { from: 2 }] },
+    })
+    await expect.poll(() => windows.at(-1)! - windows[0]!, { timeout: 10000 }).toBeGreaterThan(4000)
+  })
+  test('renders gaps, state durations and heatmap on mobile and desktop', async ({
+    page,
+    request,
+  }) => {
+    const kinds = ['statusHistory', 'stateTimeline', 'heatmap']
+    await seedDashboard(request, {
+      charts: kinds.map((visualisation, order) =>
+        makeChartDef({
+          visualisation,
+          order,
+          title: visualisation,
+          step: 'minute',
+          timeRange: { preset: '15m' },
+          field: 'published',
+          metric: 'last',
+        }),
+      ),
+    })
+    await page.route('**/admin/api/timeseries', (route) => {
+      const start = Math.floor(Date.parse(route.request().postDataJSON().from) / 60000) * 60000
+      const points = Array.from({ length: 15 }, (_, i) => ({
+        date: new Date(start + i * 60000).toISOString(),
+        value: i < 6 ? 1 : 0,
+      })).filter((_, i) => i !== 4)
+      return route.fulfill({ json: { supported: true, series: [{ key: '__total__', points }] } })
+    })
+    await page.goto('/')
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 820 })
+      for (const kind of kinds) await expect(page.locator('[data-slot=' + kind + ']')).toBeVisible()
+      const history = page.locator('[data-slot=statusHistory]')
+      const beat = history.locator('[data-slot=heartbeat]').first()
+      const box = await beat.boundingBox()
+      expect(box!.height).toBe(24)
+      expect(box!.width).toBeLessThanOrEqual(10)
+      await expect(beat).toHaveCSS('background-color', 'rgb(75, 216, 137)')
+      await history.getByRole('img').first().focus()
+      await expect(page.getByRole('tooltip')).toContainText('Up')
+      await page.keyboard.press('ArrowRight')
+      await expect(history.getByRole('img').nth(1)).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('tooltip')).toHaveCount(0)
+      const timeline = page.locator('[data-slot=stateTimeline]').getByRole('img')
+      await expect(timeline.first()).toHaveCSS('background-color', 'rgb(75, 216, 137)')
+      await expect(timeline.nth(1)).toHaveAccessibleName(/No data/)
+      await expect(timeline.nth(3)).toHaveCSS('background-color', 'rgb(240, 101, 104)')
+      expect(await timeline.count()).toBeLessThan(
+        await page.locator('[data-slot=statusHistory]').getByRole('img').count(),
+      )
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        width,
+      )
+    }
   })
 })

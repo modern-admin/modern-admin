@@ -1,23 +1,43 @@
 import { Logger } from '@nestjs/common'
 import { z } from 'zod/v4'
 import {
-  chartDefZ,
   type CurrentAdmin,
   type FilterMap,
   filterMapZ,
+  ForbiddenError,
   type IDashboardStore,
   type ModernAdmin,
+  RecordNotFoundError,
   type RecordJSON,
-  uuidv7,
+  type ResourceJSON,
 } from '@modern-admin/core'
+import { buildDashboardTools } from './ai-dashboard-tools.js'
+import type { AssistantPresenter } from './ai-presentation.js'
 import type { AiUiAction } from './ai-assistant.types.js'
 import type { LlmTool } from './llm-provider.js'
 
 const tool = <TSchema extends z.ZodType, TResult>(definition: {
   description?: string
   inputSchema: TSchema
-  execute?: (input: z.infer<TSchema>, context?: unknown) => TResult
-}): LlmTool => definition as unknown as LlmTool
+  execute: (input: z.infer<TSchema>, context?: unknown) => TResult
+}): LlmTool => ({
+  ...definition,
+  // Custom providers can invoke tools directly without the SDK validation step.
+  execute: async (raw: unknown, context?: unknown) => {
+    const input = definition.inputSchema.safeParse(raw)
+    if (!input.success) return { ok: false, error: input.error.message, citations: [] }
+    try {
+      return await definition.execute(input.data, context)
+    } catch (error) {
+      // The record may be missing or denied by a dynamic access rule. Neither
+      // case should end the chat or send internal access details to the model.
+      if (error instanceof ForbiddenError || error instanceof RecordNotFoundError) {
+        return { ok: false, error: 'Resource or record unavailable', citations: [] }
+      }
+      throw error
+    }
+  },
+})
 
 export interface AiAssistantCitation {
   resourceId: string
@@ -34,8 +54,11 @@ export interface AiAssistantToolCallTrace {
 }
 
 export interface BuildAiAssistantToolsOptions {
+  presenter?: AssistantPresenter
   admin: ModernAdmin
   currentAdmin?: CurrentAdmin
+  /** Permission-filtered descriptors for model hints. invoke() still gates every read. */
+  catalog?: Map<string, ResourceJSON>
   includeResourceIds?: string[]
   excludeResourceIds?: string[]
   /** Emit verbose server-side diagnostics for tool registration and calls. */
@@ -50,16 +73,12 @@ export interface BuildAiAssistantToolsOptions {
    */
   rawQuery?: (sql: string) => Promise<unknown[]>
   /**
-   * When provided, the AI assistant can read charts on the shared global
-   * dashboard, and — when `dashboardWritable` is set — create, update, and
-   * delete them.
+   * Enables shared dashboard inspection, source discovery and data previews.
    */
   dashboardStore?: IDashboardStore
   /**
-   * Gates the dashboard *write* tools (create / update / delete). The read
-   * tool is always registered when `dashboardStore` is present; the write
-   * tools appear only when the requesting admin holds a dashboard-manage
-   * role. Defaults to read-only.
+   * Enables editing charts, groups and layouts for dashboard managers.
+   * Defaults to read-only.
    */
   dashboardWritable?: boolean
   /** Allow the assistant to open a client-side media generation draft. */
@@ -89,31 +108,7 @@ type AiTool = LlmTool
 
 const logger = new Logger('AiAssistantTools')
 
-/** JSON-stringify with circular-safety; emits the full payload (no truncation). */
-const formatForLog = (value: unknown): string => {
-  const seen = new WeakSet<object>()
-  let json: string
-  try {
-    json = JSON.stringify(value, (_key, v) => {
-      if (typeof v === 'bigint') return v.toString()
-      if (v && typeof v === 'object') {
-        if (seen.has(v as object)) return '[Circular]'
-        seen.add(v as object)
-      }
-      return v
-    })
-  } catch (err) {
-    return `[unserializable: ${err instanceof Error ? err.message : String(err)}]`
-  }
-  if (json == null) return String(value)
-  return json
-}
-
-/**
- * Wrap a tool's `execute` with uniform debug logging: arguments on entry,
- * elapsed time + full output on exit, error on throw. Returns a new tool
- * object preserving all other properties (description, inputSchema).
- */
+// Prompts, tool inputs and rows can contain private admin data. Log only timings.
 const decorateWithDebugLogging = (name: string, value: AiTool): AiTool => {
   const original = (value as { execute?: (input: unknown, ctx?: unknown) => Promise<unknown> })
     .execute
@@ -121,28 +116,20 @@ const decorateWithDebugLogging = (name: string, value: AiTool): AiTool => {
   return {
     ...value,
     execute: async (input: unknown, ctx?: unknown): Promise<unknown> => {
-      logger.debug(`tool "${name}" called with: ${formatForLog(input)}`)
       const startedAt = Date.now()
       try {
         const result = await original(input, ctx)
         const elapsed = Date.now() - startedAt
-        logger.debug(`tool "${name}" returned in ${elapsed}ms: ${formatForLog(result)}`)
+        logger.debug(`tool "${name}" returned in ${elapsed}ms`)
         return result
       } catch (err) {
         const elapsed = Date.now() - startedAt
-        const message = err instanceof Error ? err.message : String(err)
-        logger.error(`tool "${name}" threw after ${elapsed}ms: ${message}`)
+        logger.error(`tool "${name}" threw after ${elapsed}ms`)
         throw err
       }
     },
   } as AiTool
 }
-
-const sanitizeToolName = (value: string): string =>
-  value
-    .replace(/[^a-zA-Z0-9_]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .toLowerCase()
 
 interface RecordSummary {
   id: string
@@ -178,13 +165,8 @@ export interface AiAssistantSqlResource {
 
 interface ResourceCandidate {
   resource: ModernAdmin['resources'][number]
-  json: {
-    id: string
-    navigation: unknown
-    actions?: Array<{ name: string }>
-  }
+  json: ResourceJSON
   resourceId: string
-  baseName: string
   actionNames: Set<string>
 }
 
@@ -224,38 +206,16 @@ const pickResourceCandidates = (
     }
   }
 
-  const grouped = new Map<string, ResourceCandidate[]>()
-  for (const candidate of databaseDeduped) {
-    const list = grouped.get(candidate.baseName) ?? []
-    list.push(candidate)
-    grouped.set(candidate.baseName, list)
-  }
-
-  const picked: ResourceCandidate[] = []
-  for (const list of grouped.values()) {
-    list.sort((a, b) => scoreResourceCandidate(b) - scoreResourceCandidate(a))
-    const winner = list[0]!
-    picked.push(winner)
-    if (debug && list.length > 1) {
-      logger.debug(
-        `AI tool resource collision for "${winner.baseName}"; selected "${winner.resourceId}", skipped ` +
-          list
-            .slice(1)
-            .map((candidate) => `"${candidate.resourceId}"`)
-            .join(', '),
-      )
-    }
-  }
-  return picked
+  // The shared query_resource tool accepts exact ids, including non-Latin
+  // names and distinct ids that used to normalize to the same tool name.
+  return databaseDeduped
 }
 
 const buildSqlResource = (candidate: ResourceCandidate): AiAssistantSqlResource => {
+  const paths = new Set(candidate.json.properties.map((property) => property.path))
   const columns = candidate.resource
     .properties()
-    .filter((property) => {
-      const field = (property as { field?: { kind?: string } }).field
-      return field?.kind !== 'object'
-    })
+    .filter((property) => property.isStored() && paths.has(property.path()))
     .map((property) => ({
       name: property.path(),
       type: String(property.type()),
@@ -312,16 +272,16 @@ const hintSqlError = (message: string, sqlResources: AiAssistantSqlResource[]): 
   const column = /column (?:[a-zA-Z_][a-zA-Z0-9_]*\.)?([a-zA-Z0-9_]+) does not exist/i.exec(
     message,
   )?.[1]
-  if (!relation && !column) return message
+  if (!relation && !column) return 'SQL query failed. Check the query against the available schema.'
   const tables = sqlResources.map((resource) => resource.tableName)
   if (column) {
     const match = sqlResources
       .flatMap((resource) => resource.columns.map((item) => ({ resource, column: item })))
       .find((item) => item.column.name.toLowerCase() === column.toLowerCase())
     if (match && match.column.name !== column) {
-      return `${message}\nHint: column "${match.column.name}" is case-sensitive in PostgreSQL. Use double quotes, for example "${match.resource.tableName}"."${match.column.name}".`
+      return `Unknown column. Hint: column "${match.column.name}" is case-sensitive in PostgreSQL. Use double quotes, for example "${match.resource.tableName}"."${match.column.name}".`
     }
-    return `${message}\nHint: PostgreSQL folds unquoted identifiers to lowercase. Use the exact column names from SQL schema hints and wrap camelCase identifiers in double quotes.`
+    return `Unknown column. Hint: PostgreSQL folds unquoted identifiers to lowercase. Use the exact column names from SQL schema hints and wrap camelCase identifiers in double quotes.`
   }
   const resource = sqlResources.find(
     (item) => item.resourceId === relation || item.tableName === relation,
@@ -329,12 +289,14 @@ const hintSqlError = (message: string, sqlResources: AiAssistantSqlResource[]): 
   const hint = resource
     ? `Use table "${resource.tableName}" for resource "${resource.resourceId}".`
     : `Known tables: ${tables.map((table) => `"${table}"`).join(', ')}.`
-  return `${message}\nHint: ${hint} SQL must use database table names, not admin resource ids.`
+  return `Unknown relation. Hint: ${hint} SQL must use database table names, not admin resource ids.`
 }
 
 export function buildAiAssistantTools({
+  presenter,
   admin,
   currentAdmin,
+  catalog,
   includeResourceIds,
   excludeResourceIds,
   debug = false,
@@ -352,33 +314,32 @@ export function buildAiAssistantTools({
   const descriptors: BuiltAiAssistantTools['descriptors'] = []
   const resourceIds: string[] = []
   const sqlResources: AiAssistantSqlResource[] = []
+  if (presenter) {
+    tools.present_ui = presenter.tool
+    tools.write_markdown = presenter.markdownTool
+  }
+  const recordSource = (
+    resourceId: string,
+    records: RecordSummary[],
+    partial: boolean,
+    total?: number,
+  ) =>
+    presenter?.source(
+      resourceId,
+      records.map((r) => ({ ...r.params, id: r.id })),
+      partial,
+      total,
+    )
 
   const candidates: ResourceCandidate[] = []
   for (const resource of admin.resources) {
-    const json = resource.decorate().toJSON()
+    const json = catalog ? catalog.get(resource.decorate().id) : resource.decorate().toJSON()
+    if (!json) continue
     if (include && !include.has(json.id)) continue
     if (exclude?.has(json.id)) continue
-    const baseName = sanitizeToolName(json.id)
-    if (!baseName) continue
 
     const actionNames = new Set((json.actions ?? []).map((action) => action.name))
-    candidates.push({ resource, json, resourceId: json.id, baseName, actionNames })
-  }
-
-  // Build per-resource date/datetime property map. Used in dashboard chart
-  // tools to (a) show the AI which exact paths are valid for `dateField`, and
-  // (b) auto-correct the value at execute time when the AI guesses wrong
-  // (e.g. assumes "createdAt" when the resource only has "publishedAt").
-  const DATE_PROP_TYPES = new Set(['date', 'datetime'])
-  const resourceDateFields = new Map<string, string[]>()
-  for (const candidate of candidates) {
-    const dateProps = candidate.resource
-      .properties()
-      .filter((p) => DATE_PROP_TYPES.has(String(p.type())))
-      .map((p) => p.path())
-    if (dateProps.length > 0) {
-      resourceDateFields.set(candidate.resourceId, dateProps)
-    }
+    candidates.push({ resource, json, resourceId: json.id, actionNames })
   }
 
   const allowedActions = new Map<string, Set<'list' | 'show' | 'search'>>()
@@ -392,7 +353,15 @@ export function buildAiAssistantTools({
       for (const action of actions) descriptors.push({ name: 'query_resource', resourceId, action })
       resourceIds.push(resourceId)
     }
-    sqlResources.push(buildSqlResource(candidate))
+    if (actionNames.has('list')) sqlResources.push(buildSqlResource(candidate))
+  }
+
+  // Foreign keys can point at an excluded resource.
+  const exposed = new Set(resourceIds)
+  for (const resource of sqlResources) {
+    for (const column of resource.columns) {
+      if (column.reference && !exposed.has(column.reference)) column.reference = null
+    }
   }
 
   // A single parameterized read tool replaces the per-resource
@@ -402,6 +371,33 @@ export function buildAiAssistantTools({
   // Cloudflare) past their gateway timeout. Valid `resourceId`/`action` pairs
   // are advertised in the "Available resources and actions" system-prompt line.
   if (allowedActions.size > 0) {
+    tools['describe_resource'] = tool({
+      description:
+        'Inspect readable field paths, types, choices, references and sorting before filtering a resource.',
+      inputSchema: z.object({ resourceId: z.string().min(1) }),
+      execute: async ({ resourceId }) => {
+        if (
+          !allowedActions.get(resourceId)?.has('list') ||
+          !(await admin.canAccess(resourceId, 'list', currentAdmin))
+        )
+          return { error: 'Unavailable resource', citations: [] }
+        const resource = admin.findResource(resourceId)
+        const json =
+          catalog?.get(resourceId) ??
+          (await resource.decorate().toJSON({ admin, resource, cache: admin.cache, currentAdmin }))
+        return {
+          resourceId,
+          fields: json.properties.map((p) => ({
+            path: p.path,
+            type: p.type,
+            sortable: p.isSortable,
+            reference: p.reference && exposed.has(p.reference) ? p.reference : undefined,
+            choices: p.availableValues ?? undefined,
+          })),
+          citations: [],
+        }
+      },
+    })
     const runList = async (
       resourceId: string,
       opts: {
@@ -412,13 +408,25 @@ export function buildAiAssistantTools({
         filters?: FilterMap
       },
     ) => {
+      if (catalog) {
+        const properties = catalog.get(resourceId)!.properties
+        if (opts.sortBy && !properties.some((p) => p.path === opts.sortBy && p.isSortable))
+          return { error: 'Invalid sort field. Check describe_resource.', citations: [] }
+        if (
+          Object.keys(opts.filters ?? {}).some((path) => !properties.some((p) => p.path === path))
+        )
+          return { error: 'Invalid filter field. Check describe_resource.', citations: [] }
+      }
+      // The core defaults to 20. Fetch the page size that we actually return,
+      // otherwise the model skips the tail of each page when asking for the next.
+      const perPage = Math.min(opts.perPage ?? maxRecordsPerTool, maxRecordsPerTool, 200)
       const result = (await admin.invoke(
         {
           params: { resourceId, action: 'list' },
           method: 'get',
           query: {
             ...(opts.page !== undefined ? { page: opts.page } : {}),
-            ...(opts.perPage !== undefined ? { perPage: opts.perPage } : {}),
+            perPage,
             ...(opts.sortBy ? { sortBy: opts.sortBy } : {}),
             ...(opts.direction ? { direction: opts.direction } : {}),
             ...(opts.filters ? { filters: opts.filters } : {}),
@@ -432,7 +440,15 @@ export function buildAiAssistantTools({
       return {
         resourceId,
         action: 'list' as const,
+        ...recordSource(
+          resourceId,
+          records,
+          (opts.page ?? 1) > 1 || records.length < (result.meta?.total ?? 0),
+          result.meta?.total,
+        ),
         summary: `listed ${records.length} ${resourceId}`,
+        page: opts.page ?? 1,
+        perPage,
         total: result.meta?.total ?? records.length,
         records,
         citations: records.map((record) => ({
@@ -452,6 +468,7 @@ export function buildAiAssistantTools({
       return {
         resourceId,
         action: 'show' as const,
+        ...(record ? recordSource(resourceId, [record], false) : {}),
         summary: record
           ? `showed ${resourceId}#${record.id}`
           : `no record returned for ${resourceId}#${recordId}`,
@@ -460,17 +477,28 @@ export function buildAiAssistantTools({
       }
     }
 
-    const runSearch = async (resourceId: string, query: string) => {
+    const runSearch = async (
+      resourceId: string,
+      query: string,
+      page = 1,
+      perPage = maxRecordsPerTool,
+    ) => {
       const result = (await admin.invoke(
-        { params: { resourceId, action: 'search' }, method: 'get', query: { q: query } },
+        { params: { resourceId, action: 'search', query }, method: 'get' },
         currentAdmin,
       )) as { records?: RecordJSON[] }
-      const records = (result.records ?? [])
-        .slice(0, maxRecordsPerTool)
+      // Core returns a bounded ranked set, so page within that set.
+      const matches = result.records ?? []
+      const records = matches
+        .slice((page - 1) * perPage, page * perPage)
         .map((record) => summarizeRecord(record, maxFieldsPerRecord))
       return {
         resourceId,
         action: 'search' as const,
+        ...recordSource(resourceId, records, true),
+        page,
+        perPage,
+        hasMore: page * perPage < matches.length,
         summary: `searched ${resourceId}: ${records.length} results`,
         records,
         citations: records.map((record) => ({
@@ -487,7 +515,7 @@ export function buildAiAssistantTools({
         'the "Available resources and actions" line and `action` to one it supports:\n' +
         '- action="list": page, sort, and exact-match filter records;\n' +
         '- action="show": fetch one record (requires `recordId`);\n' +
-        '- action="search": free-text search (requires `query`).',
+        '- action="search": page through the top matches (requires `query`). Use page and perPage while hasMore is true. Search does not give an exact count.',
       inputSchema: z.object({
         resourceId: z
           .string()
@@ -531,8 +559,8 @@ export function buildAiAssistantTools({
           return runShow(resourceId, recordId)
         }
         if (action === 'search') {
-          if (!query) return { error: 'action="search" requires "query".', citations: [] }
-          return runSearch(resourceId, query)
+          if (!query?.trim()) return { error: 'action="search" requires "query".', citations: [] }
+          return runSearch(resourceId, query, page, perPage)
         }
         return runList(resourceId, { page, perPage, sortBy, direction, filters })
       },
@@ -561,13 +589,19 @@ export function buildAiAssistantTools({
         const normalizedQuery = normalizeSqlInput(query)
         const err = validateSql(normalizedQuery)
         if (err) {
-          logger.warn(`execute_sql rejected query: ${err}`)
+          logger.warn('execute_sql rejected query')
           return { error: err, rows: [], citations: [] }
         }
         try {
           const rows = await rawQuery(normalizedQuery)
           const truncated = rows.slice(0, SQL_MAX_ROWS).map(toJsonSafe)
           return {
+            ...(truncated.every(
+              (row): row is Record<string, unknown> =>
+                !!row && typeof row === 'object' && !Array.isArray(row),
+            )
+              ? presenter?.source('SQL', truncated, rows.length > truncated.length)
+              : {}),
             rows: truncated,
             rowCount: truncated.length,
             truncated: rows.length > SQL_MAX_ROWS,
@@ -576,7 +610,7 @@ export function buildAiAssistantTools({
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
           const hinted = hintSqlError(message, sqlResources)
-          logger.warn(`execute_sql failed: ${hinted}`)
+          logger.warn('execute_sql failed')
           return { error: hinted, rows: [], citations: [] }
         }
       },
@@ -584,257 +618,23 @@ export function buildAiAssistantTools({
     descriptors.push({ name: 'execute_sql', resourceId: '__sql__', action: 'list' })
   }
 
-  // ─── Dashboard chart tools ────────────────────────────────────────────
-  // Registered only when the host wires a dashboardStore.
-
   if (dashboardStore) {
-    // Compact schema for the AI: just the user-editable fields. IDs and
-    // timestamps are generated by the tool itself.
-    const chartInputZ = z.object({
-      title: z.string().min(1).max(120).describe('Human-readable chart title'),
-      resource: z
-        .string()
-        .min(1)
-        .describe('Resource id (snake_case, matches a registered admin resource)'),
-      visualisation: z
-        .enum(['kpi', 'line', 'area', 'bar'])
-        .describe('kpi = single KPI tile; line/area/bar = time-series chart'),
-      dateField: z
-        .string()
-        .min(1)
-        .describe(
-          'Property path of a date/datetime column to bucket by. ' +
-            'MUST be an actual date/datetime property of the chosen resource — ' +
-            'never assume "createdAt". ' +
-            'See "Available date fields per resource" in the create_dashboard_chart ' +
-            'description for the exact valid paths for each resource.',
+    Object.assign(
+      tools,
+      buildDashboardTools({
+        presenter,
+        admin,
+        currentAdmin,
+        dashboardStore,
+        dashboardWritable,
+        uiActions,
+        resourceIds: new Set(
+          candidates
+            .filter(({ actionNames }) => actionNames.has('list'))
+            .map(({ resourceId }) => resourceId),
         ),
-      step: z
-        .enum(['day', 'week', 'month', 'year', 'all'])
-        .describe(
-          'Bucket granularity. Must be "all" for kpi. Use "day"/"week"/"month"/"year" for time-series.',
-        ),
-      metric: z.enum(['count', 'sum', 'avg', 'min', 'max']).describe('Aggregation function'),
-      field: z
-        .string()
-        .optional()
-        .describe('Property path to aggregate (required for sum/avg/min/max)'),
-      groupBy: z
-        .string()
-        .optional()
-        .describe('Optional secondary breakdown field (produces one series per value)'),
-      timeRange: z
-        .enum(['7d', '30d', '90d', '1y', 'all'])
-        .default('30d')
-        .describe('Default time window'),
-      width: z
-        .enum(['half', 'full'])
-        .default('half')
-        .describe('Tile width: half = 1 of 2 columns, full = full row'),
-      filters: filterMapZ
-        .optional()
-        .describe(
-          'Structured filters keyed by property path, for example ' +
-            '{ "status": { "operator": "eq", "value": "paid" } }. ' +
-            'Use this whenever the user scopes the chart to a specific entity ' +
-            '(e.g. comments for one post: { "postId": { "operator": "eq", "value": "..." } }).',
-        ),
-      quickFilters: z
-        .array(z.string())
-        .optional()
-        .describe(
-          'Property paths from `filters` to expose as editable quick-filter controls above the chart. ' +
-            'Optional — omit for one-off scoped charts; include when the dashboard user should be able to retarget the filter.',
-        ),
-      groupId: z
-        .string()
-        .uuid()
-        .optional()
-        .describe(
-          'Id of an existing dashboard group to place the chart in. ' +
-            'Call list_dashboard_charts first to get available group ids. ' +
-            'If omitted the chart goes into the first group (or ungrouped when no groups exist).',
-        ),
-    })
-
-    tools['list_dashboard_charts'] = tool({
-      description:
-        'List all charts and groups currently on the shared dashboard. ' +
-        'Always call this before create/update/delete to get current ids and available group ids.',
-      inputSchema: z.object({}),
-      execute: async () => {
-        const blob = await dashboardStore.load('')
-        const sortedGroups = [...blob.groups].sort((a, b) => a.order - b.order)
-        return {
-          groups: sortedGroups.map((g) => ({
-            id: g.id,
-            name: g.name,
-            order: g.order,
-          })),
-          charts: blob.charts.map((c) => ({
-            id: c.id,
-            title: c.title,
-            resource: c.resource,
-            visualisation: c.visualisation,
-            step: c.step,
-            metric: c.metric,
-            width: c.width,
-            groupId: c.groupId,
-            order: c.order,
-          })),
-          total: blob.charts.length,
-          citations: [],
-        }
-      },
-    })
-
-    const dateFieldsHint = [...resourceDateFields.entries()]
-      .map(([id, fields]) => `  ${id}: ${fields.join(', ')}`)
-      .join('\n')
-
-    // Write tools are gated: an admin without a dashboard-manage role can
-    // read charts but cannot mutate the shared global dashboard through the
-    // assistant. Skipping registration keeps them out of the model's tool
-    // list entirely rather than relying on a runtime refusal.
-    if (dashboardWritable) {
-      tools['create_dashboard_chart'] = tool({
-        description:
-          'Create a new chart on the shared dashboard. The chart becomes visible to all admins immediately. ' +
-          'Pick a clear title, match resource/dateField/metric to what the user is asking for. ' +
-          'Use step="all" + visualisation="kpi" for single-number KPI widgets.\n\n' +
-          'Available date fields per resource (use one of these for dateField — never guess):\n' +
-          (dateFieldsHint || '  (none detected)'),
-        inputSchema: chartInputZ,
-        execute: async (input) => {
-          const now = new Date().toISOString()
-          const blob = await dashboardStore.load('')
-          const sortedGroups = [...blob.groups].sort((a, b) => a.order - b.order)
-          // Prefer the explicitly requested group; fall back to first group.
-          const resolvedGroupId =
-            input.groupId && sortedGroups.some((g) => g.id === input.groupId)
-              ? input.groupId
-              : sortedGroups[0]?.id
-          // Auto-correct dateField: if the AI provided a path that isn't a
-          // known date/datetime property, silently use the first known one.
-          const knownDateFields = resourceDateFields.get(input.resource) ?? []
-          const resolvedDateField = (() => {
-            if (knownDateFields.length === 0 || knownDateFields.includes(input.dateField)) {
-              return input.dateField
-            }
-            const fallback = knownDateFields[0]!
-            logger.warn(
-              `AI chart: dateField "${input.dateField}" not found on resource ` +
-                `"${input.resource}"; auto-using "${fallback}"`,
-            )
-            return fallback
-          })()
-          const parseResult = chartDefZ.safeParse({
-            id: uuidv7(),
-            title: input.title,
-            resource: input.resource,
-            visualisation: input.visualisation,
-            dateField: resolvedDateField,
-            step: input.step,
-            metric: input.metric,
-            ...(input.field ? { field: input.field } : {}),
-            ...(input.groupBy ? { groupBy: input.groupBy } : {}),
-            filters: input.filters ?? {},
-            quickFilters: input.quickFilters ?? [],
-            topN: 10,
-            width: input.width,
-            timeRange: { preset: input.timeRange },
-            ...(resolvedGroupId ? { groupId: resolvedGroupId } : {}),
-            createdAt: now,
-            updatedAt: now,
-          })
-          if (!parseResult.success) {
-            return { ok: false, error: parseResult.error.message, citations: [] }
-          }
-          const chart = parseResult.data
-          await dashboardStore.save('', {
-            version: 1,
-            charts: [...blob.charts, chart],
-            groups: blob.groups,
-          })
-          logger.log(`AI created dashboard chart "${chart.title}" (${chart.id})`)
-          uiActions?.push({ kind: 'refresh', target: 'dashboard' })
-          return { ok: true, id: chart.id, title: chart.title, citations: [] }
-        },
-      }) as AiTool
-
-      tools['update_dashboard_chart'] = tool({
-        description:
-          'Update an existing dashboard chart by id. Use list_dashboard_charts first to find the id. ' +
-          'Only the fields you pass are changed — omit a field to keep its current value.',
-        inputSchema: z.object({
-          id: z.string().min(1).describe('Chart id from list_dashboard_charts'),
-          patch: chartInputZ.partial().describe('Fields to update'),
-        }),
-        execute: async ({ id, patch }) => {
-          const blob = await dashboardStore.load('')
-          const idx = blob.charts.findIndex((c) => c.id === id)
-          if (idx < 0) return { ok: false, error: `Chart not found: ${id}`, citations: [] }
-          const prev = blob.charts[idx]!
-          // Validate groupId patch against existing groups.
-          const patchGroupId = patch.groupId
-            ? blob.groups.some((g) => g.id === patch.groupId)
-              ? patch.groupId
-              : undefined
-            : undefined
-          // Auto-correct dateField patch for the same reason as in create.
-          const patchDateField = (() => {
-            if (!patch.dateField) return undefined
-            const known = resourceDateFields.get(prev.resource) ?? []
-            if (known.length === 0 || known.includes(patch.dateField)) return patch.dateField
-            const fallback = known[0]!
-            logger.warn(
-              `AI chart update: dateField "${patch.dateField}" not found on ` +
-                `"${prev.resource}"; auto-using "${fallback}"`,
-            )
-            return fallback
-          })()
-          const merged = {
-            ...prev,
-            ...patch,
-            ...(patchDateField !== undefined ? { dateField: patchDateField } : {}),
-            ...(patchGroupId !== undefined ? { groupId: patchGroupId } : {}),
-            ...(patch.timeRange ? { timeRange: { preset: patch.timeRange } } : {}),
-            id,
-            updatedAt: new Date().toISOString(),
-          }
-          const parseResult = chartDefZ.safeParse(merged)
-          if (!parseResult.success) {
-            return { ok: false, error: parseResult.error.message, citations: [] }
-          }
-          const updated = [...blob.charts]
-          updated[idx] = parseResult.data
-          await dashboardStore.save('', { version: 1, charts: updated, groups: blob.groups })
-          logger.log(`AI updated dashboard chart "${parseResult.data.title}" (${id})`)
-          uiActions?.push({ kind: 'refresh', target: 'dashboard' })
-          return { ok: true, id, title: parseResult.data.title, citations: [] }
-        },
-      }) as AiTool
-
-      tools['delete_dashboard_chart'] = tool({
-        description: 'Remove a chart from the shared dashboard by id.',
-        inputSchema: z.object({
-          id: z.string().min(1).describe('Chart id from list_dashboard_charts'),
-        }),
-        execute: async ({ id }) => {
-          const blob = await dashboardStore.load('')
-          const chart = blob.charts.find((c) => c.id === id)
-          if (!chart) return { ok: false, error: `Chart not found: ${id}`, citations: [] }
-          await dashboardStore.save('', {
-            version: 1,
-            charts: blob.charts.filter((c) => c.id !== id),
-            groups: blob.groups,
-          })
-          logger.log(`AI deleted dashboard chart "${chart.title}" (${id})`)
-          uiActions?.push({ kind: 'refresh', target: 'dashboard' })
-          return { ok: true, id, title: chart.title, citations: [] }
-        },
-      }) as AiTool
-    }
+      }),
+    )
   }
 
   // ─── Navigation tool ──────────────────────────────────────────────────
@@ -863,11 +663,29 @@ export function buildAiAssistantTools({
       description:
         'Navigate the user to a different admin page. Use this when the user asks to "open", "go to", or "show me" a specific record, the audit log, or settings. ' +
         'Strictly read-only navigation: no edit / new / delete targets. ' +
-        'Always verify the resource/record exists by calling a show or list tool first when in doubt.',
+        'Use exact resource and record ids. Access is checked before navigating.',
       inputSchema: z.object({
         route: navigateRouteZ.describe('Target route. Mirrors the safe subset of admin pages.'),
       }),
       execute: async ({ route }) => {
+        if (route.name === 'list' || route.name === 'show') {
+          if (!allowedActions.get(route.resourceId)?.has(route.name)) {
+            return { ok: false, error: 'Unavailable navigation target', citations: [] }
+          }
+          // Record-level access must be checked with the record hydrated.
+          if (route.name === 'show') {
+            const result = await admin.invoke(
+              {
+                params: { resourceId: route.resourceId, action: 'show', recordId: route.recordId },
+                method: 'get',
+              },
+              currentAdmin,
+            )
+            if (!result.record) return { ok: false, error: 'Record unavailable', citations: [] }
+          } else if (!(await admin.canAccess(route.resourceId, 'list', currentAdmin))) {
+            return { ok: false, error: 'Unavailable navigation target', citations: [] }
+          }
+        }
         uiActions.push({ kind: 'navigate', route })
         return { ok: true, route, citations: [] }
       },
@@ -912,9 +730,6 @@ export function buildAiAssistantTools({
   }
 
   // ─── Debug instrumentation ────────────────────────────────────────────
-  // When debug is on, wrap every tool's execute with input/output/timing
-  // logs so the operator can trace exactly what the assistant called and
-  // what came back, without editing each tool individually.
   if (debug) {
     for (const name of Object.keys(tools)) {
       tools[name] = decorateWithDebugLogging(name, tools[name]!)

@@ -1,3 +1,4 @@
+import type { RollupQuery, RollupRow } from '../analytics/rollup.js'
 import { NotImplementedError } from '../errors'
 import type { ResourceDecorator } from '../decorators/resource-decorator.js'
 import { Filter } from '../filter/filter.js'
@@ -29,6 +30,9 @@ export abstract class BaseResource {
   static isAdapterFor(_rawResource: unknown): boolean {
     return false
   }
+
+  /** Exhaustive, unranked bucket statistics. An unsupported plan returns undefined. */
+  aggregateRollup?(query: RollupQuery): Promise<RollupRow[] | undefined>
 
   abstract id(): string
 

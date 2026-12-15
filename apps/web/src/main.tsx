@@ -18,8 +18,10 @@ const ru = ruJson as unknown as MetadataLocaleTranslations
 const container = document.getElementById('root')
 if (!container) throw new Error('Root container missing')
 
+const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:3001'
+
 const config: ModernAdminRuntimeConfig = {
-  apiUrl: import.meta.env.VITE_API_URL ?? 'http://localhost:3001',
+  apiUrl,
   // The demo API (`apps/api-prisma`) mounts the Better Auth handler at
   // `/api/auth` (see `apps/_shared/src/nest/bootstrap.ts`), while the SPA
   // defaults to `/admin/api/auth`. Point the client at the actual mount
@@ -35,4 +37,13 @@ const config: ModernAdminRuntimeConfig = {
   locales: ['en', 'ru'],
 }
 
-mount(container, { config, components: adminComponents })
+// Keep the dev SPA on the same host as its loopback API. Browsers scope
+// auth cookies to a host, and OAuth callbacks use the API's configured URL.
+const pageUrl = new URL(window.location.href)
+const apiHost = new URL(apiUrl, pageUrl).hostname
+if (import.meta.env.DEV && pageUrl.hostname === '127.0.0.1' && apiHost === 'localhost') {
+  pageUrl.hostname = apiHost
+  window.location.replace(pageUrl)
+} else {
+  mount(container, { config, components: adminComponents })
+}

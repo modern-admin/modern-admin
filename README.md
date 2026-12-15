@@ -28,6 +28,26 @@ weaknesses:
   pre-built models for action logs, history, webhooks, AI tasks, config, cache**
 - No background work → **`@modern-admin/queue` (BullMQ + cron + distributed locks)**
 
+## Dashboard analytics
+
+Enable `analytics: { rollups: true }` on a resource to reuse completed hours
+and days. The [rollup guide](docs/analytics-rollups.md) covers persistence,
+precomputation, tenant isolation and external writes.
+
+## AI assistant
+
+Ask for a date range form, a chart of daily orders and a downloadable
+Markdown report in one conversation. The built-in chat renders A2UI cards
+and keeps reports in history. Markdown files share a 10 MiB limit per reply.
+
+Charts in chat leave the shared dashboard unchanged. For dashboard edits,
+compare the proposed layout with the current one and apply or discard the
+draft. Undo is available until the next dashboard save.
+
+See the [assistant guide](https://docs.modernadminpro.com/en/docs/ai-assistant)
+for setup and [client integration](https://docs.modernadminpro.com/en/docs/ai-assistant-architecture)
+for queued jobs, form submissions and dashboard review.
+
 ## Stack
 
 | Layer        | Choice                                            |
@@ -166,18 +186,21 @@ bun install
 # Bring up Postgres + Redis
 bun run docker:up
 
-# Run the reference apps (separate terminals)
-bun run dev:api          # NestJS API — Postgres + Prisma 7 (apps/api-prisma)
-bun run dev:web          # Vite + React 19 SPA
+# Configure apps/api-prisma/.env using its .env.example first
+bun run db:migrate       # apply checked-in Prisma migrations
+bun run db:generate      # generate the Prisma client
+bun run dev:start        # launch API and Vite with demo dashboards
 
 # Workspace-wide checks
 bun run typecheck        # all workspace projects
-bun test                 # 547 unit tests, all green
+bun test                 # workspace unit tests
 bun run e2e              # Playwright (PLAYWRIGHT_CHANNEL=chrome on Ubuntu 26.04)
 ```
 
 Reference API listens on `http://localhost:3001` (`/health` for a smoke check).
-Reference web app on `http://localhost:3000` (override with `WEB_PORT`).
+The demo SPA started by `dev:start` listens on `http://localhost:5173`.
+See the [Prisma demo setup](apps/api-prisma/README.md) for dashboard examples
+and adopting migrations on an existing database.
 
 If your local Compose volume already contains PostgreSQL 18 data, migrate the
 cluster before starting the PostgreSQL 19 image. You can dump the database while

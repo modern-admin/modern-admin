@@ -21,6 +21,28 @@ export class DrizzleConfigStore implements IConfigStore {
     return and(eq(this.table.scope, scope), scopeIdCond, eq(this.table.key, key))!
   }
 
+  async compareAndSet(
+    scope: ConfigScope,
+    scopeId: string | null,
+    key: string,
+    expected: unknown,
+    value: unknown,
+  ) {
+    const data = { value, updatedAt: new Date() }
+    const query =
+      expected === undefined
+        ? this.db
+            .insert(this.table)
+            .values({ ...data, scope, scopeId, key, id: uuidv7() })
+            .onConflictDoNothing()
+        : this.db
+            .update(this.table)
+            .set(data)
+            .where(and(this.pkCondition(scope, scopeId, key), eq(this.table.value, expected)))
+    const rows = await query.returning({ id: this.table.id })
+    return rows.length === 1
+  }
+
   async get(scope: ConfigScope, scopeId: string | null, key: string): Promise<unknown> {
     const rows = (await this.db
       .select()

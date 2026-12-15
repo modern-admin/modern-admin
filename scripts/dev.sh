@@ -50,6 +50,7 @@ service_env() {
       # Idempotent demo fixtures — mirrors the volumes the legacy
       # in-memory adapter used to ship (30 customers / 200 posts / …).
       printf 'SEED_DEMO=1\n'
+      printf 'SEED_DEMO_DASHBOARD=%s\n' "${SEED_DEMO_DASHBOARD:-1}"
       ;;
     web)
       printf 'WEB_PORT=%s\n' "$WEB_PORT"

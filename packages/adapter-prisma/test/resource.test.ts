@@ -333,7 +333,37 @@ describe('PrismaResource.aggregateTimeSeries', () => {
     ])
   })
 
-  test('flags truncated and bounds the scan via take when the cap is exceeded', async () => {
+  test('orders samples across pages and excludes incomplete groups before ranking signed rates', async () => {
+    const { resource } = buildTsResource(
+      [
+        { ...row('1', '2026-01-01T12:00:20Z'), age: 40, role: 'EDITOR' },
+        { ...row('2', '2026-01-01T12:00:00Z'), age: 50, role: 'EDITOR' },
+        { ...row('3', '2026-01-01T12:00:20Z'), age: 30, role: 'EDITOR' },
+        { ...row('4', '2026-01-01T12:00:00Z'), age: 1, role: 'ADMIN' },
+      ],
+      2,
+    )
+    const run = async (metric: 'rate' | 'delta' | 'p95') =>
+      (
+        await resource.aggregateTimeSeries(emptyFilter(resource), {
+          dateField: 'createdAt',
+          field: 'age',
+          groupBy: 'role',
+          topN: 1,
+          metric,
+          step: 'minute',
+          from: new Date('2026-01-01'),
+          to: new Date('2026-01-02'),
+        })
+      ).series
+    expect(await run('rate')).toEqual([
+      { key: 'EDITOR', points: [{ date: '2026-01-01T12:00:00.000Z', value: -1 }] },
+    ])
+    expect((await run('delta'))[0]?.points[0]?.value).toBe(-20)
+    expect((await run('p95'))[0]?.points[0]?.value).toBeCloseTo(49)
+  })
+
+  test('reads every page when the delegate has no SQL support', async () => {
     const rows = Array.from({ length: 5 }, (_, i) => row(String(i), `2026-01-0${i + 1}T00:00:00Z`))
     const { resource, delegate } = buildTsResource(rows, 2)
     const result = await resource.aggregateTimeSeries(new Filter(undefined, resource), {
@@ -343,13 +373,37 @@ describe('PrismaResource.aggregateTimeSeries', () => {
       from: new Date('2026-01-01T00:00:00Z'),
       to: new Date('2026-01-31T00:00:00Z'),
     })
-    expect(result.truncated).toBe(true)
-    // Requested cap + 1 to detect overflow — never the whole table unbounded.
-    const findCall = delegate.calls.find((c) => c.method === 'findMany')!
-    expect((findCall.args as { take?: number }).take).toBe(3)
-    // Only the capped subset (2 rows, newest-first) is bucketed.
-    const total = result.series.reduce((n, s) => n + s.points.reduce((m, p) => m + p.value, 0), 0)
-    expect(total).toBe(2)
+    expect(result.truncated).toBeUndefined()
+    const pages = delegate.calls.map((c) => c.args as { take: number; cursor?: { id: string } })
+    expect(pages.map((page) => page.take)).toEqual([2, 2, 2])
+    expect(pages.map((page) => page.cursor?.id)).toEqual([undefined, '1', '3'])
+    expect(result.series[0]?.points).toHaveLength(5)
+  })
+
+  test('an extended client keeps its model filters and reads the full previous window', async () => {
+    const { resource } = buildTsResource(
+      [
+        row('1', '2025-12-31T00:00:00.000Z'),
+        row('2', '2025-12-31T23:59:59.999Z'),
+        row('3', '2026-01-01T00:00:00.000Z'),
+        row('4', '2026-01-02T00:00:00.000Z'),
+      ],
+      1,
+    )
+    resource.client._extensions = { isEmpty: () => false }
+    resource.client.$queryRaw = () => {
+      throw new Error('Bypassed model extensions')
+    }
+    const result = await resource.aggregateTimeSeries(emptyFilter(resource), {
+      dateField: 'createdAt',
+      step: 'all',
+      metric: 'count',
+      comparePrevious: true,
+      from: new Date('2026-01-01T00:00:00.000Z'),
+      to: new Date('2026-01-01T23:59:59.999Z'),
+    })
+    expect(result.series[0]?.points).toEqual([{ date: '2026-01-01', value: 1 }])
+    expect(result.previous?.[0]?.points).toEqual([{ date: '2025-12-31', value: 2 }])
   })
 
   test('avg ignores NULL metric values, matching SQL AVG semantics', async () => {

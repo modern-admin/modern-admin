@@ -19,7 +19,7 @@
 declare const __MODERN_ADMIN_VERSION__: string | undefined
 
 /** Synced from `package.json#version` by `scripts/sync-lock-workspace-versions.ts`. */
-const FALLBACK_VERSION = '0.14.0'
+const FALLBACK_VERSION = '0.16.1'
 
 export const VERSION: string =
   typeof __MODERN_ADMIN_VERSION__ === 'string' ? __MODERN_ADMIN_VERSION__ : FALLBACK_VERSION
@@ -32,7 +32,14 @@ export {
   BaseRecord,
   buildDisplaySql,
   coerceScalar,
+  groupedTimeSeriesSql,
+  epochMillisSql,
+  subdayBucketSql,
+  subdayMillis,
+  isSampleMetric,
+  sampleSeriesSql,
   isoDate,
+  previousTimeSeriesWindow,
   isRangeValue,
   parseBetween,
   stringifyKey,
@@ -250,13 +257,52 @@ export {
   type MediaGenerationStatus,
 } from './media-generation.js'
 
+// Assistant card and reply contracts
+export {
+  assistantInputZ,
+  assistantTextBlockZ,
+  assistantFields,
+  assistantAnswerZ,
+  validAssistantField,
+  assistantAnswerText,
+  type AssistantAnswer,
+  type AssistantInput,
+  type AssistantBlock,
+  type AssistantPresentation,
+} from './assistant-presentation.js'
+
 // Dashboard / chart-builder schemas + storage port
+export {
+  type Tile as DashboardTile,
+  dashboardLayout,
+  changeTile as changeDashboardTile,
+  readingOrder as dashboardReadingOrder,
+  overlaps as dashboardTilesOverlap,
+} from './dashboard/layout.js'
+export { resolveChartRange, chartStep, shortSteps } from './dashboard/range.js'
+export {
+  isDateProperty as isChartDateField,
+  isGroupable as isChartGroupField,
+  isFilterable as isChartFilterField,
+  isChartMetricField,
+  resolveGroupByLabelResource,
+} from './dashboard/fields.js'
 export {
   chartVisualisationZ,
   aggregationOpZ,
   aggregationStepZ,
   timeRangePresetZ,
+  rollingRanges,
+  refreshSecondsZ,
+  missingValuesZ,
+  chartThresholdsZ,
+  type ChartThresholds,
   timeRangeZ,
+  DASHBOARD_GRID,
+  chartLayoutZ,
+  gaugeScaleZ,
+  usesWholeRange,
+  type ChartLayout,
   chartWidthZ,
   chartTransformStepZ,
   chartFormatZ,
@@ -287,6 +333,8 @@ export {
 // adapters live in `@modern-admin/system-prisma` and
 // `@modern-admin/system-drizzle`.
 export * from './system'
+export * from './analytics/rollup.js'
+export * from './analytics/service.js'
 
 // Diff utilities — shared between feature-history (server-side, snapshot
 // computation) and the React revisions UI (client-side, side-by-side view).

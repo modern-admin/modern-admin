@@ -34,14 +34,17 @@ export function applyTransform(
 }
 
 /** Apply the transform pipeline to every point of every series. */
-export function transformSeries<S extends { points: ReadonlyArray<{ value: number }> }>(
+export function transformSeries<S extends { points: ReadonlyArray<{ value: number | null }> }>(
   series: ReadonlyArray<S>,
   steps: ReadonlyArray<ChartTransformStep> | undefined,
 ): S[] {
   if (!steps || steps.length === 0) return [...series]
   return series.map((s) => ({
     ...s,
-    points: s.points.map((p) => ({ ...p, value: applyTransform(p.value, steps) })),
+    points: s.points.map((p) => ({
+      ...p,
+      value: p.value == null ? null : applyTransform(p.value, steps),
+    })),
   }))
 }
 
@@ -54,6 +57,25 @@ export function makeValueFormatter(
   format: ChartFormat | undefined,
   locale = 'en-US',
 ): (n: number) => string {
+  if (format?.style === 'duration') {
+    const units = ['day', 'hour', 'minute', 'second'].map(
+      (unit) => new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'short' }),
+    )
+    return (value) => {
+      if (!Number.isFinite(value)) return String(value)
+      const seconds = Math.floor(Math.abs(value))
+      const parts = [
+        Math.floor(seconds / 86400),
+        Math.floor(seconds / 3600) % 24,
+        Math.floor(seconds / 60) % 60,
+        seconds % 60,
+      ]
+      const text = parts
+        .flatMap((n, i) => (n || (!seconds && i === 3) ? [units[i]!.format(n)] : []))
+        .join(' ')
+      return (format.prefix ?? '') + (value < 0 ? '−' : '') + text + (format.suffix ?? '')
+    }
+  }
   const nf = new Intl.NumberFormat(locale, intlOptions(format, false))
   return wrap(nf, format)
 }
@@ -67,6 +89,7 @@ export function makeAxisFormatter(
   format: ChartFormat | undefined,
   locale = 'en-US',
 ): (n: number) => string {
+  if (format?.style === 'duration') return makeValueFormatter(format, locale)
   const nf = new Intl.NumberFormat(locale, {
     ...intlOptions(format, true),
     notation: 'compact',

@@ -21,6 +21,8 @@
 //
 // If you renamed the shipped models, pass `{ models: { log: 'myLog', ... } }`.
 
+import { PrismaAnalyticsRollupStore } from './stores/analytics-rollup-store.js'
+export { PrismaAnalyticsRollupStore }
 import type { ISystemStores } from '@modern-admin/core'
 import { PrismaLogStore } from './stores/log-store.js'
 import { PrismaWebhookStore } from './stores/webhook-store.js'
@@ -49,6 +51,7 @@ export interface PrismaSystem extends ISystemStores {
   configStore: PrismaConfigStore
   historyStore: PrismaHistoryStore
   aiTaskStore: PrismaAiTaskStore
+  analyticsRollupStore?: PrismaAnalyticsRollupStore
   cacheStore: PrismaCacheStore
 }
 
@@ -62,7 +65,12 @@ export function setupPrismaSystem(
   options: PrismaSystemOptions = {},
 ): PrismaSystem {
   const m = options.models
+  const rows = m?.analyticsRollup ?? 'maAnalyticsRollup'
+  const state = m?.analyticsState ?? 'maAnalyticsState'
   return {
+    ...(prisma[rows] && prisma[state] && prisma.$transaction
+      ? { analyticsRollupStore: new PrismaAnalyticsRollupStore(prisma, rows, state) }
+      : {}),
     logStore: new PrismaLogStore(resolveDelegate(prisma, 'log', m)),
     webhookStore: new PrismaWebhookStore(
       resolveDelegate(prisma, 'webhook', m),

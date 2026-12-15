@@ -10,6 +10,7 @@ import {
   isNotNull,
   like,
   lte,
+  lt,
   ne,
   or,
   sql,
@@ -18,12 +19,21 @@ import {
   BaseRecord,
   BaseResource,
   buildDisplaySql,
+  groupedTimeSeriesSql,
+  epochMillisSql,
+  subdayBucketSql,
+  subdayMillis,
+  isSampleMetric,
+  sampleSeriesSql,
   isoDate,
+  previousTimeSeriesWindow,
   stringifyKey,
-  sumValues,
   toDate,
   toNumber,
-  type Filter,
+  Filter,
+  rollupRow,
+  type RollupQuery,
+  type RollupRow,
   type FindOptions,
   type ParamsType,
   type TimeSeriesQuery,
@@ -316,6 +326,62 @@ export class DrizzleResource extends BaseResource {
     return true
   }
 
+  override async aggregateRollup(query: RollupQuery): Promise<RollupRow[] | undefined> {
+    const date = findTableColumn(this.table, query.dateField)
+    const metric = query.field ? findTableColumn(this.table, query.field) : undefined
+    const groups = query.dimensions.map((d) => findTableColumn(this.table, d))
+    if (!date || (query.field && !metric) || groups.some((g) => !g)) return
+    const where = and(
+      gte(date as never, query.from as never),
+      lt(date as never, query.until as never),
+      filterToWhere(new Filter(query.filters, this), this.table) as never,
+    )
+    const hour = query.grain === 'hour'
+    const fmt = hour ? '%Y-%m-%dT%H' : '%Y-%m-%d'
+    const utc =
+      'withTimezone' in date && date.withTimezone ? sql`(${date} AT TIME ZONE 'UTC')` : sql`${date}`
+    const bucket =
+      this.dialect === 'pg'
+        ? sql`to_char(${utc}, ${hour ? 'YYYY-MM-DD"T"HH24' : 'YYYY-MM-DD'})`
+        : this.dialect === 'mysql'
+          ? sql`DATE_FORMAT(${date},${fmt})`
+          : sql`strftime(${fmt},${sqliteDate(date)})`
+    const select: Record<string, unknown> = { bucket }
+    groups.forEach((g, i) => {
+      select['d' + i] = g
+    })
+    const positions = sql.raw(
+      Object.keys(select)
+        .map((_, i) => i + 1)
+        .join(', '),
+    )
+    select.records = sql`COUNT(*)`
+    if (metric) {
+      const value =
+        metric.dataType === 'boolean'
+          ? sql`CASE WHEN ${metric} IS NULL THEN NULL WHEN ${metric} THEN 1 ELSE 0 END`
+          : metric
+      Object.assign(select, {
+        present: sql`COUNT(${metric})`,
+        total: sql`SUM(${value})`,
+        low: sql`MIN(${value})`,
+        high: sql`MAX(${value})`,
+      })
+    }
+    const rows = await this.db()
+      .select(select)
+      .from(this.table)
+      .where(where)
+      .groupBy(positions)
+      .limit(query.limit + 1)
+    return rows.map((row) =>
+      rollupRow(
+        row,
+        groups.map((_, i) => (row['d' + i] == null ? null : String(row['d' + i]))),
+      ),
+    )
+  }
+
   override async aggregateTimeSeries(
     filter: Filter,
     query: TimeSeriesQuery,
@@ -323,16 +389,12 @@ export class DrizzleResource extends BaseResource {
     const series = await this.runTimeSeriesQuery(filter, query)
     let previous: TimeSeriesSeries[] | undefined
     if (query.comparePrevious) {
-      const span = query.to.getTime() - query.from.getTime()
-      const prevTo = new Date(query.from.getTime())
-      const prevFrom = new Date(query.from.getTime() - span)
-      previous = (await this.runTimeSeriesQuery(filter, { ...query, from: prevFrom, to: prevTo }))
-        .series
+      previous = (await this.runTimeSeriesQuery(filter, previousTimeSeriesWindow(query))).series
     }
     return {
       series: series.series,
       ...(previous ? { previous } : {}),
-      sql: series.sql,
+      ...(!isSampleMetric(query.metric) && !subdayMillis(query.step) ? { sql: series.sql } : {}),
     }
   }
 
@@ -365,7 +427,10 @@ export class DrizzleResource extends BaseResource {
     }
 
     const bucketSql = bucketExpr(this.dialect, query.step, dateCol)
-    const metricSql = metricExpr(query.metric, fieldCol)
+    let field = fieldCol ? sql`${fieldCol}` : sql`1`
+    if (fieldCol?.dataType === 'boolean')
+      field = sql`CASE WHEN ${field} IS NULL THEN NULL WHEN ${field} THEN 1 ELSE 0 END`
+    const metricSql = metricExpr(query.metric, field)
 
     // WHERE = date range + user filters.
     const conds: unknown[] = [
@@ -376,22 +441,43 @@ export class DrizzleResource extends BaseResource {
     if (filterWhere !== undefined) conds.push(filterWhere)
     const where = conds.length === 1 ? conds[0] : and(...(conds as never[]))
 
-    type Row = { bucket?: unknown; value: unknown; series_key?: unknown }
-    const select: Record<string, unknown> = { value: metricSql }
-    if (query.step !== 'all') select.bucket = bucketSql
-    if (groupCol) select.series_key = groupCol
-
-    let qb = this.db()
-      .select(select)
-      .from(this.table)
-      .where(where as unknown)
-    const groupKeys: unknown[] = []
-    if (query.step !== 'all') groupKeys.push(bucketSql)
-    if (groupCol) groupKeys.push(groupCol)
-    if (groupKeys.length) qb = qb.groupBy(...groupKeys)
-    if (query.step !== 'all') qb = qb.orderBy(asc(bucketSql as never))
-
-    const rows = (await qb) as Row[]
+    let rows: Record<string, unknown>[]
+    if (groupCol || isSampleMetric(query.metric)) {
+      const bucket =
+        query.step === 'all' ? sql`CAST(${isoDate(query.from)} AS CHAR(10))` : bucketSql
+      const from = sql`FROM ${this.table} WHERE ${where}`
+      const grouped = isSampleMetric(query.metric)
+        ? sampleSeriesSql(
+            sql,
+            query,
+            bucket,
+            groupCol ? sql`${groupCol}` : sql`0`,
+            field,
+            epochMillisSql(sql, this.dialect, dateExpr(this.dialect, dateCol)),
+            sql`${this.idColumn}`,
+            from,
+          )
+        : groupedTimeSeriesSql(sql, query, bucket, sql`${groupCol}`, metricSql, field, from)
+      rows = await this.db()
+        .select({
+          bucket: sql`bucket`,
+          // A raw CTE alias loses the column decoder used by ordinary selects and rollups.
+          series_key: groupCol?.mapFromDriverValue
+            ? sql`series_key`.mapWith(groupCol.mapFromDriverValue.bind(groupCol))
+            : sql`series_key`,
+          is_other: sql`is_other`,
+          value: sql`value`,
+        })
+        .from(sql`(${grouped}) AS chart` as unknown as DrizzleTable)
+    } else {
+      const select =
+        query.step === 'all' ? { value: metricSql } : { bucket: bucketSql, value: metricSql }
+      let qb = this.db().select(select).from(this.table).where(where)
+      // Reusing the expression creates a different bind parameter for the
+      // step in PostgreSQL, so reference the selected bucket by position.
+      if (query.step !== 'all') qb = qb.groupBy(sql`1`).orderBy(sql`1`)
+      rows = await qb
+    }
 
     // Bucket → series_key → numeric value.
     const fromIso = isoDate(query.from)
@@ -401,15 +487,21 @@ export class DrizzleResource extends BaseResource {
       // MIN/MAX). The Prisma adapter emits no point for such buckets — skip
       // the row so both adapters agree. COUNT(*) is never NULL.
       if (row.value == null) continue
-      const seriesKey = groupCol ? stringifyKey(row.series_key) : '__total__'
+      const seriesKey =
+        Number(row.is_other) === 1
+          ? '__other__'
+          : groupCol
+            ? stringifyKey(row.series_key)
+            : '__total__'
       let bucketKey: string
       if (query.step === 'all') {
         bucketKey = fromIso
       } else {
-        const bucketDate = toDate(row.bucket)
+        const subday = subdayMillis(query.step)
+        const bucketDate = subday ? new Date(Number(row.bucket)) : toDate(row.bucket)
         // isoDate() throws on Invalid Date — drop the row instead of 500ing.
         if (Number.isNaN(bucketDate.getTime())) continue
-        bucketKey = isoDate(bucketDate)
+        bucketKey = subday ? bucketDate.toISOString() : isoDate(bucketDate)
       }
       const num = toNumber(row.value)
       let inner = seriesMap.get(seriesKey)
@@ -418,23 +510,6 @@ export class DrizzleResource extends BaseResource {
         seriesMap.set(seriesKey, inner)
       }
       inner.set(bucketKey, num)
-    }
-
-    // Top-N truncation: rank series by total, keep top N, collapse rest into '__other__'.
-    const topN = query.topN ?? 10
-    const totals = Array.from(seriesMap.entries()).map(([k, m]) => [k, sumValues(m)] as const)
-    totals.sort((a, b) => b[1] - a[1])
-    const keep = new Set(totals.slice(0, topN).map(([k]) => k))
-    const otherInner = new Map<string, number>()
-    for (const [key, inner] of seriesMap) {
-      if (keep.has(key)) continue
-      for (const [bucket, val] of inner) {
-        otherInner.set(bucket, (otherInner.get(bucket) ?? 0) + val)
-      }
-      seriesMap.delete(key)
-    }
-    if (otherInner.size > 0) {
-      seriesMap.set('__other__', otherInner)
     }
 
     const seriesOut: TimeSeriesSeries[] = []
@@ -462,11 +537,25 @@ export class DrizzleResource extends BaseResource {
 
 // ─── Time-series helpers ─────────────────────────────────────────────────
 
-const bucketExpr = (
-  dialect: DrizzleDialect,
-  step: TimeSeriesStep,
-  dateCol: DrizzleColumn,
-): unknown => {
+function dateExpr(dialect: DrizzleDialect, dateCol: DrizzleColumn) {
+  if (dialect !== 'sqlite') return sql`${dateCol}`
+  return dateCol.columnType === 'SQLiteTimestamp' ? sqliteDate(dateCol) : sql`julianday(${dateCol})`
+}
+
+function sqliteDate(dateCol: DrizzleColumn) {
+  // Drizzle's SQLite timestamp modes persist epoch seconds or milliseconds.
+  let date = sql`${dateCol}`
+  if (dateCol.columnType === 'SQLiteTimestamp') {
+    const seconds =
+      'mode' in dateCol && dateCol.mode === 'timestamp_ms' ? sql`${dateCol} / 1000.0` : date
+    date = sql`julianday(${seconds}, 'unixepoch')`
+  }
+  return date
+}
+
+const bucketExpr = (dialect: DrizzleDialect, step: TimeSeriesStep, dateCol: DrizzleColumn) => {
+  const ms = subdayMillis(step)
+  if (ms) return subdayBucketSql(sql, epochMillisSql(sql, dialect, dateExpr(dialect, dateCol)), ms)
   if (step === 'all') return sql`MIN(${dateCol})`
   if (dialect === 'pg') {
     return sql`DATE_TRUNC(${step}, ${dateCol})`
@@ -483,19 +572,13 @@ const bucketExpr = (
     const fmt = step === 'day' ? '%Y-%m-%d' : step === 'month' ? '%Y-%m-01' : '%Y-01-01'
     return sql`DATE_FORMAT(${dateCol}, ${fmt})`
   }
-  // sqlite
-  if (step === 'week') {
-    // %w is 0-based on Sunday; shift back to the Monday of the ISO week.
-    return sql`DATE(${dateCol}, '-' || ((CAST(STRFTIME('%w', ${dateCol}) AS INTEGER) + 6) % 7) || ' days')`
-  }
+  const date = sqliteDate(dateCol)
+  if (step === 'week') return sql`date(${date}, '-6 days', 'weekday 1')`
   const fmt = step === 'day' ? '%Y-%m-%d' : step === 'month' ? '%Y-%m-01' : '%Y-01-01'
-  return sql`STRFTIME(${fmt}, ${dateCol})`
+  return sql`STRFTIME(${fmt}, ${date})`
 }
 
-const metricExpr = (
-  op: TimeSeriesQuery['metric'],
-  fieldCol: DrizzleColumn | undefined,
-): unknown => {
+const metricExpr = (op: TimeSeriesQuery['metric'], fieldCol: ReturnType<typeof sql>) => {
   if (op === 'count') return sql`COUNT(*)`
   if (!fieldCol) {
     throw new Error(`metric "${op}" requires field`)
@@ -509,5 +592,7 @@ const metricExpr = (
       return sql`MIN(${fieldCol})`
     case 'max':
       return sql`MAX(${fieldCol})`
+    default:
+      return fieldCol
   }
 }

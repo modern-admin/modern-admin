@@ -51,6 +51,8 @@ export const DEFAULT_MODELS = {
   aiTask: 'maAiTask',
   aiTaskEvent: 'maAiTaskEvent',
   cache: 'maCache',
+  analyticsRollup: 'maAnalyticsRollup',
+  analyticsState: 'maAnalyticsState',
 } as const
 
 export type ModelKey = keyof typeof DEFAULT_MODELS

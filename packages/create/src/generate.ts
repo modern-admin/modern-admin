@@ -154,6 +154,11 @@ export const appendPrismaModels = (
   canonical: string,
 ): { output: string; added: string[]; skipped: string[] } => {
   const present = listPrismaModels(hostSchema)
+  // Native UUID and timestamp annotations in the PostgreSQL rollup models
+  // must use the host's datasource name. Other providers use portable types.
+  const postgres = /\bdatasource\s+(\w+)\s*\{[^}]*\bprovider\s*=\s*"postgresql"/.exec(
+    hostSchema,
+  )?.[1]
   const blocks = parsePrismaModels(canonical)
   const added: string[] = []
   const skipped: string[] = []
@@ -163,7 +168,13 @@ export const appendPrismaModels = (
       skipped.push(block.name)
     } else {
       added.push(block.name)
-      additions.push(block.text)
+      additions.push(
+        block.name === 'MaAnalyticsRollup' || block.name === 'MaAnalyticsState'
+          ? block.text.replace(/ @db\.(Uuid|Timestamptz\(3\))/g, (_, type) =>
+              postgres ? ' @' + postgres + '.' + type : '',
+            )
+          : block.text,
+      )
     }
   }
   if (additions.length === 0) {

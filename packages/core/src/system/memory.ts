@@ -6,7 +6,9 @@
 //
 // Not suitable for production: nothing here survives a process restart.
 
+import { MemoryAnalyticsRollupStore } from '../analytics/rollup.js'
 import { uuidv7 } from '../utils/uuid.js'
+import { valuesEqual } from '../diff'
 import { ConsoleLogger, type ILogger } from '../ports'
 
 /** Applied by `IQueryableLogStore.list` when the caller passes no `limit`. */
@@ -208,6 +210,19 @@ const configKey = (scope: ConfigScope, scopeId: string | null, key: string) =>
 
 export class MemoryConfigStore implements IConfigStore {
   public readonly entries = new Map<string, ConfigEntry>()
+  async compareAndSet(
+    scope: ConfigScope,
+    scopeId: string | null,
+    key: string,
+    expected: unknown,
+    value: unknown,
+  ) {
+    const current = this.entries.get(configKey(scope, scopeId, key))
+    if (expected === undefined ? current !== undefined : !valuesEqual(current?.value, expected))
+      return false
+    await this.set(scope, scopeId, key, value)
+    return true
+  }
   async get(scope: ConfigScope, scopeId: string | null, key: string): Promise<unknown> {
     return this.entries.get(configKey(scope, scopeId, key))?.value
   }
@@ -367,7 +382,8 @@ export class MemoryAiTaskStore implements IAiTaskStore {
 
   async enqueue(input: AiTaskInput): Promise<AiTask> {
     if (input.idempotencyKey) {
-      const existing = await this.getByIdempotencyKey(input.idempotencyKey)
+      // Keep lookup and insertion in the same tick, like a unique constraint.
+      const existing = this.tasks.find((task) => task.idempotencyKey === input.idempotencyKey)
       if (existing) return existing
     }
     const t: AiTask = {
@@ -565,5 +581,6 @@ export function createMemorySystem(): ISystemStores & {
     historyStore: history,
     aiTaskStore: aiTask,
     cacheStore: cache,
+    analyticsRollupStore: new MemoryAnalyticsRollupStore(),
   }
 }

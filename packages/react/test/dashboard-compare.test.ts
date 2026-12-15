@@ -6,11 +6,28 @@ import {
   computeDelta,
   PREVIOUS_KEY_PREFIX,
 } from '../src/dashboard/compare.js'
-import { generateBuckets } from '../src/dashboard/time-series.js'
+import { resolveRange } from '../src/use-dashboard-charts.js'
+import { chartStep, generateBuckets } from '../src/dashboard/time-series.js'
+
+describe('chart range and granularity', () => {
+  it('includes exactly 90 UTC days and respects a weekly selection', () => {
+    const range = resolveRange({ preset: '90d' }, new Date('2026-03-31T23:59:59Z'))
+    expect(range).toEqual({ from: '2026-01-01', to: '2026-03-31' })
+    expect(chartStep('day', range)).toBe('day')
+    expect(chartStep('week', range)).toBe('week')
+  })
+
+  it('coarsens long custom ranges before requesting or zero-filling points', () => {
+    const from = '2000-01-01'
+    expect(chartStep('day', { from, to: '2000-12-31' })).toBe('week')
+    expect(chartStep('week', { from, to: '2009-12-31' })).toBe('month')
+    expect(chartStep('day', { from, to: '2026-12-31' })).toBe('year')
+    expect(chartStep('all', { from, to: '2026-12-31' })).toBe('all')
+  })
+})
 
 describe('serverPreviousRangeOf', () => {
   it('returns the equal-length window ending the day before the current one', () => {
-    // 30d preset resolved window: 31 inclusive days.
     expect(serverPreviousRangeOf({ from: '2026-06-16', to: '2026-07-16' })).toEqual({
       from: '2026-05-16',
       to: '2026-06-15',
@@ -30,9 +47,6 @@ describe('serverPreviousRangeOf', () => {
   })
 
   it('matches the adapter formula bucket-wise for day step', () => {
-    // Adapter: prevTo = from(start-of-day), prevFrom = from − (N days − 1ms).
-    // Data buckets it can return: [from−N .. from−1] plus a degenerate 1 ms
-    // bucket at `from` itself; our whole-day window is exactly the former.
     const range = { from: '2026-06-16', to: '2026-07-16' }
     const prev = serverPreviousRangeOf(range)!
     const cur = generateBuckets(range.from, range.to, 'day')

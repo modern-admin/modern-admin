@@ -8,8 +8,8 @@ import {
   type ChartGroup,
   type DashboardBlob,
   type IDashboardStore,
-  type TimeRange,
 } from '@modern-admin/core'
+import { readingOrder, type Tile } from './dashboard/layout.js'
 import type { IAdminClient, TimeSeriesMetric, TimeSeriesStep } from './client.js'
 
 const STORAGE_PREFIX = 'modern-admin:dashboard:v1:'
@@ -52,7 +52,7 @@ export class LocalStorageDashboardStore implements IDashboardStore {
 const defaultStore = new LocalStorageDashboardStore()
 
 /**
- * Server-backed `IDashboardStore` that persists per-user dashboard layouts
+ * Server-backed `IDashboardStore` that persists the shared dashboard layout
  * via `GET/PUT /admin/api/dashboard`. Requires `configStore` to be wired in
  * `ModernAdminModule.forRoot()`. Falls back gracefully when the endpoint
  * returns an empty dashboard (e.g. first load or missing configStore).
@@ -70,45 +70,14 @@ export class ServerDashboardStore implements IDashboardStore {
   }
 
   async save(_userId: string, blob: DashboardBlob): Promise<void> {
-    try {
-      await this.client.saveDashboard(blob)
-    } catch {
-      // Server unavailable — silently drop. The next save attempt will retry.
-    }
+    const result = await this.client.saveDashboard(blob)
+    if (!result.ok) throw new Error('Dashboard save failed')
   }
 }
 
 // ─── Time-range helpers ──────────────────────────────────────────────────
 
-/**
- * Resolve a `TimeRange` (preset or explicit custom) into concrete
- * inclusive `from`/`to` `YYYY-MM-DD` strings. Presets are anchored to
- * `now` so cards always reflect "the last N days" without re-saving.
- *
- * `'all'` resolves to a 10-year window ending at `now`, which is wide
- * enough for any realistic admin dataset while keeping the server's
- * date-range constraint satisfied.
- */
-export function resolveRange(
-  range: TimeRange,
-  now: Date = new Date(),
-): { from: string; to: string } {
-  if (range.preset === 'custom') return { from: range.from, to: range.to }
-  const days =
-    range.preset === '7d'
-      ? 7
-      : range.preset === '30d'
-        ? 30
-        : range.preset === '90d'
-          ? 90
-          : range.preset === '1y'
-            ? 365
-            : 3650 // 'all' → 10 years
-  const to = new Date(now)
-  const from = new Date(now)
-  from.setDate(from.getDate() - days)
-  return { from: ymd(from), to: ymd(to) }
-}
+export { resolveChartRange as resolveRange } from '@modern-admin/core'
 
 /**
  * Equal-length window immediately preceding `[from, to]`.
@@ -121,6 +90,8 @@ export function previousRangeOf(range: {
   const t = new Date(range.to).getTime()
   if (isNaN(f) || isNaN(t) || t < f) return null
   const span = t - f
+  if (range.from.includes('T'))
+    return { from: new Date(f - span - 1).toISOString(), to: new Date(f - 1).toISOString() }
   const prevTo = new Date(f - 86_400_000)
   const prevFrom = new Date(prevTo.getTime() - span)
   return { from: ymd(prevFrom), to: ymd(prevTo) }
@@ -167,6 +138,7 @@ export interface UseDashboardChartsResult {
   addChart(input: ChartDefInput): void
   updateChart(id: string, input: ChartDefInput): void
   removeChart(id: string): void
+  saveLayout(tiles: Tile[]): Promise<void>
   /**
    * Create a new group. When this is the very first group, every existing
    * (ungrouped) chart is moved into it so the user keeps the same view.
@@ -231,11 +203,29 @@ export function useDashboardCharts(options: UseDashboardChartsOptions): UseDashb
       setCharts(nextCharts)
       setGroups([...nextGroups].sort(byOrderThenCreated))
       if (!userId) return
+      // Existing chart actions are optimistic. Layout commits below wait for acknowledgement.
       void Promise.resolve(
         store.save(userId, { version: 1, charts: nextCharts, groups: nextGroups }),
-      )
+      ).catch(() => {})
     },
     [userId, store],
+  )
+
+  const saveLayout = useCallback(
+    async (tiles: Tile[]): Promise<void> => {
+      if (!userId) throw new Error('Missing dashboard user')
+      const now = new Date().toISOString()
+      const positions = new Map(
+        [...tiles].sort(readingOrder).map(({ id, ...layout }, order) => [id, { layout, order }]),
+      )
+      const next = charts.map((chart) => {
+        const position = positions.get(chart.id)
+        return position ? { ...chart, ...position, updatedAt: now } : chart
+      })
+      await store.save(userId, { version: 1, charts: next, groups })
+      setCharts(next)
+    },
+    [charts, groups, userId, store],
   )
 
   const addChart = useCallback(
@@ -351,6 +341,7 @@ export function useDashboardCharts(options: UseDashboardChartsOptions): UseDashb
     addChart,
     updateChart,
     removeChart,
+    saveLayout,
     addGroup,
     updateGroup,
     removeGroup,

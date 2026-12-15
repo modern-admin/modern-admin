@@ -1,3 +1,5 @@
+import { AnalyticsService } from './analytics/service.js'
+import type { IAnalyticsRollupStore } from './analytics/rollup.js'
 import { type BaseResource, type ParamsType, type RecordJSON } from './adapters'
 import {
   BUILT_IN_ACTIONS,
@@ -68,6 +70,9 @@ export interface ModernAdminOptions {
   }
   auth?: IAuthProvider
   cache?: ICacheProvider
+  analyticsRollupStore?: IAnalyticsRollupStore
+  /** Tenant principals the background worker may precompute for scoped resources. */
+  analyticsPrincipals?: (resource: string) => CurrentAdmin[] | Promise<CurrentAdmin[]>
   /** Framework logger. Defaults to a console-backed implementation. */
   logger?: ILogger
   /** Failure-isolation, jitter, and retry tuning for the shared cache facade. */
@@ -194,6 +199,7 @@ export interface ModernAdminJSON {
  */
 export class ModernAdmin {
   public readonly resources: BaseResource[]
+  public readonly analytics: AnalyticsService
   public readonly auth: IAuthProvider
   /** Low-level provider escape hatch for adapter integrations. Framework and
    * application reads/invalidation should use `cacheRuntime` so fencing,
@@ -219,7 +225,8 @@ export class ModernAdmin {
    *
    * Built lazily, reset when `registerResources` adds resources.
    */
-  private cacheDependents: Map<string, Set<string>> | null = null
+  private cacheDependents: Map<string, { responses: Set<string>; rollups: Set<string> }> | null =
+    null
 
   constructor(public readonly options: ModernAdminOptions = {}) {
     // Publish the opted-in commercial feature flags into the process-global
@@ -228,6 +235,7 @@ export class ModernAdmin {
     // `ResourcesFactory.buildResources` below.
     setActiveFeatureFlags(options.featureFlags ?? [])
     this.rootPath = options.rootPath ?? '/admin'
+    this.analytics = new AnalyticsService(this)
     this.auth = options.auth ?? new AnonymousAuthProvider()
     this.logger = options.logger ?? new ConsoleLogger()
     // Providers with pub/sub support (RedisCacheProvider with a subscriber
@@ -300,30 +308,46 @@ export class ModernAdmin {
     await this.cacheRuntime.invalidateTags(rolePermissionsTag(roleName))
   }
 
-  private getCacheDependents(resourceId: string): ReadonlySet<string> {
+  private getCacheDependents() {
     if (!this.cacheDependents) {
-      const map = new Map<string, Set<string>>()
-      const add = (dependency: string, dependent: string): void => {
-        if (dependency === dependent) return
+      const map = new Map<string, { responses: Set<string>; rollups: Set<string> }>()
+      const add = (dependency: string, dependent: string, storedReference = false): void => {
+        if (dependency === dependent && !storedReference) return
         let bucket = map.get(dependency)
         if (!bucket) {
-          bucket = new Set()
+          bucket = { responses: new Set(), rollups: new Set() }
           map.set(dependency, bucket)
         }
-        bucket.add(dependent)
+        if (dependency !== dependent) bucket.responses.add(dependent)
+        if (storedReference) bucket.rollups.add(dependent)
       }
       for (const resource of this.resources) {
         const decorator = resource.decorate()
         for (const property of decorator.properties) {
           const reference = property.reference()
-          if (reference) add(reference, decorator.id)
+          if (reference) add(reference, decorator.id, property.property.isStored())
           const m2m = property.custom().m2m as { through?: string } | undefined
           if (m2m?.through) add(m2m.through, decorator.id)
         }
       }
       this.cacheDependents = map
     }
-    return this.cacheDependents.get(resourceId) ?? new Set()
+    return this.cacheDependents
+  }
+
+  private async invalidateMutationRollups(resourceId: string, changed?: ParamsType[]) {
+    const dependents = this.getCacheDependents()
+    // Cascades can affect rows whose snapshots we do not have, including
+    // more rows in the original resource when references form a cycle.
+    const affected = new Set(dependents.get(resourceId)?.rollups)
+    for (const id of affected) {
+      for (const dependent of dependents.get(id)?.rollups ?? []) affected.add(dependent)
+    }
+    const cascadesToSource = affected.delete(resourceId)
+    await Promise.all([
+      this.analytics.mutation(resourceId, cascadesToSource ? undefined : changed),
+      ...Array.from(affected, (id) => this.analytics.mutation(id)),
+    ])
   }
 
   /**
@@ -339,14 +363,19 @@ export class ModernAdmin {
    * custom action handlers and out-of-band writers (queues, scripts using
    * the ORM directly) can call it manually.
    */
-  async invalidateResourceCaches(resourceId: string, recordIds: string[] = []): Promise<void> {
+  async invalidateResourceCaches(
+    resourceId: string,
+    recordIds: string[] = [],
+    changed?: ParamsType[],
+  ): Promise<void> {
+    await this.invalidateMutationRollups(resourceId, changed)
     const tags = new Set<string>([listTag(resourceId)])
     if (recordIds.length > 0) {
       for (const id of recordIds) tags.add(recordTag(resourceId, id))
     } else {
       tags.add(recordsTag(resourceId))
     }
-    for (const dependent of this.getCacheDependents(resourceId)) {
+    for (const dependent of this.getCacheDependents().get(resourceId)?.responses ?? []) {
       tags.add(listTag(dependent))
       tags.add(recordsTag(dependent))
     }
@@ -573,6 +602,12 @@ export class ModernAdmin {
 
     await this.assertActionAccess(decorator, actionDecorator, context)
 
+    const previous =
+      decorator.options.analytics?.rollups && request.method !== 'get'
+        ? (context.record ? [context.record] : (context.records ?? [])).map((record) => ({
+            ...record.params,
+          }))
+        : undefined
     const action = actionDecorator.merged as unknown as Action<R>
     let req = request
     if (action.before) {
@@ -581,12 +616,27 @@ export class ModernAdmin {
         req = await fn(req, context)
       }
     }
-    let response = await action.handler(req, context)
-    if (action.after) {
-      const hooks = Array.isArray(action.after) ? action.after : [action.after]
-      for (const fn of hooks as After<R>[]) {
-        response = await fn(response, req, context)
+    let response: R
+    try {
+      response = await action.handler(req, context)
+      if (action.after) {
+        const hooks = Array.isArray(action.after) ? action.after : [action.after]
+        for (const fn of hooks as After<R>[]) {
+          response = await fn(response, req, context)
+        }
       }
+    } catch (error) {
+      // The write may already have committed before a hook threw. A record
+      // snapshot cannot safely narrow the affected window in this case.
+      if (
+        (request.method !== 'get' &&
+          ['new', 'edit', 'delete', 'bulkDelete'].includes(actionDecorator.name())) ||
+        action.invalidates === true
+      )
+        await this.invalidateMutationRollups(decorator.id)
+      if (Array.isArray(action.invalidates))
+        for (const id of action.invalidates) await this.invalidateMutationRollups(id)
+      throw error
     }
     await this.invalidateMutationCaches(
       actionDecorator.name(),
@@ -594,6 +644,7 @@ export class ModernAdmin {
       response,
       request,
       context,
+      previous,
     )
     // Annotate before redacting: visibility predicates are the app's own
     // logic and routinely key on columns the viewer may not be allowed to
@@ -624,6 +675,7 @@ export class ModernAdmin {
     response: ActionResponse,
     request: ActionRequest,
     context: ActionContext,
+    previous?: ParamsType[],
   ): Promise<void> {
     const resourceId = context.resource.decorate().id
     const isBuiltInMutation =
@@ -647,10 +699,19 @@ export class ModernAdmin {
     if (isBuiltInMutation || invalidates === true) targets.add(resourceId)
     if (Array.isArray(invalidates)) for (const id of invalidates) targets.add(id)
 
+    let changed: ParamsType[] | undefined
+    if (previous && isBuiltInMutation) {
+      const params = (response as { record?: RecordJSON }).record?.params
+      if (actionName === 'new' && params) changed = [params]
+      if (actionName === 'edit' && params && previous.length) changed = [...previous, params]
+      if (actionName === 'delete' && previous.length) changed = previous
+      if (actionName === 'bulkDelete' && previous.length === recordIds.size) changed = previous
+    }
     for (const target of targets) {
       await this.invalidateResourceCaches(
         target,
         target === resourceId ? Array.from(recordIds) : [],
+        target === resourceId ? changed : undefined,
       )
     }
     if (this.options.rolesResourceId && targets.has(this.options.rolesResourceId)) {

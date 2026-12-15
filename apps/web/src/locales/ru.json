@@ -9,6 +9,29 @@
     }
   },
   "resources": {
+    "demoProbes": {
+      "label": "Демо-проверки",
+      "properties": {
+        "service": {
+          "label": "Сервис"
+        },
+        "observedAt": {
+          "label": "Время проверки"
+        },
+        "available": {
+          "label": "Доступен"
+        },
+        "latencyMs": {
+          "label": "Задержка (мс)"
+        },
+        "uptimeSec": {
+          "label": "Время работы (с)"
+        },
+        "batteryPct": {
+          "label": "Заряд (%)"
+        }
+      }
+    },
     "admins": {
       "label": "Администраторы",
       "properties": {

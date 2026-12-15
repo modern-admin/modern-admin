@@ -58,6 +58,7 @@ import {
 } from '@modern-admin/app-shared'
 import { Redis } from 'ioredis'
 import { prisma } from './db.js'
+import { DemoProbesModule, demoDashboardEnabled } from './demo-probes.module.js'
 // Side-effect import: registers Prisma resources with the shared admin
 // source registry before any `@AdminResource` decorator is evaluated.
 import './admin-sources.js'
@@ -161,6 +162,7 @@ const apiKeyService = buildApiKeyService(authProvider)
       realtime: realtimeBus,
       plugins: [historyPlugin({ store: system.historyStore })],
       configStore: system.configStore,
+      analyticsRollupStore: system.analyticsRollupStore,
       aiTaskStore: system.aiTaskStore,
       historyStore: system.historyStore,
       logStore: system.logStore,
@@ -209,6 +211,7 @@ const apiKeyService = buildApiKeyService(authProvider)
       ...(authProvider ? { auth: authProvider as IAuthProvider } : {}),
       ...(apiKeyService ? { apiKeyService } : {}),
     }),
+    ...(demoDashboardEnabled ? [DemoProbesModule] : []),
     AdminsAdminModule,
     RolesAdminModule,
     CustomersAdminModule,

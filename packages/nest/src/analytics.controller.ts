@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   ForbiddenException,
   Inject,
@@ -9,38 +10,47 @@ import {
   UseGuards,
 } from '@nestjs/common'
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger'
-import { Filter, filterMapZ, type ModernAdmin, NotImplementedError } from '@modern-admin/core'
-import type {
-  AggregationOp,
-  CurrentAdmin,
-  TimeSeriesQuery,
-  TimeSeriesResult,
-  TimeSeriesStep,
+import {
+  aggregationOpZ,
+  aggregationStepZ,
+  subdayMillis,
+  ForbiddenError,
+  Filter,
+  filterMapZ,
+  type ModernAdmin,
+  NotImplementedError,
 } from '@modern-admin/core'
+import type { CurrentAdmin, TimeSeriesQuery, TimeSeriesResult } from '@modern-admin/core'
 import { z } from 'zod'
 import { MODERN_ADMIN, MODERN_ADMIN_OPTIONS } from './tokens.js'
 import { ModernAdminAuthGuard } from './auth.guard.js'
 import type { ModernAdminModuleOptions } from './module.js'
 import { requestLocale, translateServerMessage } from './server-i18n.js'
 
-const stepZ = z.enum(['day', 'week', 'month', 'year', 'all'])
-const metricZ = z.enum(['count', 'sum', 'avg', 'min', 'max'])
-
-const requestZ = z.object({
-  resource: z.string().min(1),
-  dateField: z.string().min(1),
-  step: stepZ,
-  metric: metricZ,
-  field: z.string().min(1).optional(),
-  groupBy: z.string().min(1).optional(),
-  topN: z.number().int().min(1).max(50).optional(),
-  from: z.iso.datetime(),
-  to: z.iso.datetime(),
-  filters: filterMapZ.optional(),
-  comparePrevious: z.boolean().optional(),
-  /** Resource id whose records the groupBy series keys (FK ids) belong to. */
-  groupByLabelResource: z.string().min(1).optional(),
-})
+const requestZ = z
+  .object({
+    resource: z.string().min(1),
+    dateField: z.string().min(1),
+    step: aggregationStepZ,
+    metric: aggregationOpZ,
+    field: z.string().min(1).optional(),
+    groupBy: z.string().min(1).optional(),
+    topN: z.number().int().min(1).max(50).optional(),
+    from: z.iso.datetime(),
+    to: z.iso.datetime(),
+    filters: filterMapZ.optional(),
+    comparePrevious: z.boolean().optional(),
+    /** Resource id whose records the groupBy series keys (FK ids) belong to. */
+    groupByLabelResource: z.string().min(1).optional(),
+  })
+  .refine(
+    (q) => {
+      const ms = subdayMillis(q.step)
+      const span = Date.parse(q.to) - Date.parse(q.from)
+      return span >= 0 && (!ms || span < 5000 * ms)
+    },
+    { path: ['to'] },
+  )
 
 export type TimeSeriesRequest = z.infer<typeof requestZ>
 
@@ -96,7 +106,9 @@ export class AnalyticsController {
   @ApiOperation({ summary: 'Aggregate time-series for a resource (KPI = step:"all")' })
   @Post('timeseries')
   async timeseries(@Body() body: unknown, @Req() req: AdminRequest): Promise<TimeSeriesResponse> {
-    const parsed = requestZ.parse(body)
+    const resultBody = requestZ.safeParse(body)
+    if (!resultBody.success) throw new BadRequestException()
+    const parsed = resultBody.data
 
     let resource
     try {
@@ -117,8 +129,15 @@ export class AnalyticsController {
         ),
       )
     }
+    if (parsed.metric !== 'count' && !parsed.field) throw new BadRequestException()
     const accessible = await this.admin.accessiblePropertyPaths(resource, currentAdmin)
-    for (const path of [parsed.dateField, parsed.field, parsed.groupBy]) {
+    const filter = new Filter(parsed.filters ?? {}, resource)
+    for (const path of [
+      parsed.dateField,
+      parsed.field,
+      parsed.groupBy,
+      ...Object.keys(filter.filters),
+    ]) {
       if (path !== undefined && !isPathAccessible(path, accessible)) {
         throw new ForbiddenException(
           translateServerMessage(
@@ -135,12 +154,10 @@ export class AnalyticsController {
       return { series: [], supported: false }
     }
 
-    const filter = new Filter(parsed.filters ?? {}, resource)
-
     const query: TimeSeriesQuery = {
       dateField: parsed.dateField,
-      step: parsed.step as TimeSeriesStep,
-      metric: parsed.metric as AggregationOp,
+      step: parsed.step,
+      metric: parsed.metric,
       ...(parsed.field ? { field: parsed.field } : {}),
       ...(parsed.groupBy ? { groupBy: parsed.groupBy } : {}),
       ...(parsed.topN !== undefined ? { topN: parsed.topN } : {}),
@@ -151,8 +168,17 @@ export class AnalyticsController {
 
     let result: TimeSeriesResult
     try {
-      result = await resource.aggregateTimeSeries(filter, query)
+      result = await this.admin.analytics.query(resource, filter, query, currentAdmin)
     } catch (err) {
+      if (err instanceof ForbiddenError)
+        throw new ForbiddenException(
+          translateServerMessage(
+            locale,
+            'errors:resourceForbidden',
+            { resource: parsed.resource },
+            this.options?.serverLocales,
+          ),
+        )
       if (err instanceof NotImplementedError) {
         return { series: [], supported: false }
       }
@@ -186,6 +212,7 @@ export class AnalyticsController {
       series: result.series,
       ...(result.previous ? { previous: result.previous } : {}),
       ...(canSeeSql && result.sql ? { sql: result.sql } : {}),
+      ...(result.rollup ? { rollup: result.rollup } : {}),
       ...(result.truncated ? { truncated: true } : {}),
       ...(resolvedLabels ? { resolvedLabels } : {}),
       supported: true,
