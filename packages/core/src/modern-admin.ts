@@ -225,7 +225,8 @@ export class ModernAdmin {
    *
    * Built lazily, reset when `registerResources` adds resources.
    */
-  private cacheDependents: Map<string, Set<string>> | null = null
+  private cacheDependents: Map<string, { responses: Set<string>; rollups: Set<string> }> | null =
+    null
 
   constructor(public readonly options: ModernAdminOptions = {}) {
     // Publish the opted-in commercial feature flags into the process-global
@@ -307,30 +308,31 @@ export class ModernAdmin {
     await this.cacheRuntime.invalidateTags(rolePermissionsTag(roleName))
   }
 
-  private getCacheDependents(resourceId: string): ReadonlySet<string> {
+  private getCacheDependents() {
     if (!this.cacheDependents) {
-      const map = new Map<string, Set<string>>()
-      const add = (dependency: string, dependent: string): void => {
+      const map = new Map<string, { responses: Set<string>; rollups: Set<string> }>()
+      const add = (dependency: string, dependent: string, storedReference = false): void => {
         if (dependency === dependent) return
         let bucket = map.get(dependency)
         if (!bucket) {
-          bucket = new Set()
+          bucket = { responses: new Set(), rollups: new Set() }
           map.set(dependency, bucket)
         }
-        bucket.add(dependent)
+        bucket.responses.add(dependent)
+        if (storedReference) bucket.rollups.add(dependent)
       }
       for (const resource of this.resources) {
         const decorator = resource.decorate()
         for (const property of decorator.properties) {
           const reference = property.reference()
-          if (reference) add(reference, decorator.id)
+          if (reference) add(reference, decorator.id, property.property.isStored())
           const m2m = property.custom().m2m as { through?: string } | undefined
           if (m2m?.through) add(m2m.through, decorator.id)
         }
       }
       this.cacheDependents = map
     }
-    return this.cacheDependents.get(resourceId) ?? new Set()
+    return this.cacheDependents
   }
 
   /**
@@ -351,14 +353,26 @@ export class ModernAdmin {
     recordIds: string[] = [],
     changed?: ParamsType[],
   ): Promise<void> {
-    await this.analytics.mutation(resourceId, changed)
+    const dependents = this.getCacheDependents()
+    // A database cascade can change dependent rows without invoking their
+    // admin actions. We don't have their row snapshots, so discard their
+    // rollups in full. Visiting a Set handles both chains and cycles.
+    const rollups = new Set([resourceId])
+    for (const id of rollups) {
+      for (const dependent of dependents.get(id)?.rollups ?? []) rollups.add(dependent)
+    }
+    await Promise.all(
+      Array.from(rollups, (id) =>
+        this.analytics.mutation(id, id === resourceId ? changed : undefined),
+      ),
+    )
     const tags = new Set<string>([listTag(resourceId)])
     if (recordIds.length > 0) {
       for (const id of recordIds) tags.add(recordTag(resourceId, id))
     } else {
       tags.add(recordsTag(resourceId))
     }
-    for (const dependent of this.getCacheDependents(resourceId)) {
+    for (const dependent of dependents.get(resourceId)?.responses ?? []) {
       tags.add(listTag(dependent))
       tags.add(recordsTag(dependent))
     }

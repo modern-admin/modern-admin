@@ -53,6 +53,7 @@ class Events extends FakeResource {
 function setup(
   analytics: ResourceOptions['analytics'] = { rollups: true },
   store = new MemoryAnalyticsRollupStore(),
+  properties: BaseProperty[] = [],
 ) {
   setSystemTime(date(10))
   const id = uuidv7()
@@ -65,6 +66,7 @@ function setup(
       new BaseProperty({ path: 'status', type: 'enum' }),
       new BaseProperty({ path: 'amount', type: 'number' }),
       new BaseProperty({ path: 'tenant', type: 'reference' }),
+      ...properties,
     ],
   })
   const admin = new ModernAdmin({
@@ -206,6 +208,59 @@ describe('analytics rollups', () => {
     await pending
     expect((await other.run()).series[0]?.points[0]?.value).toBe(1)
     expect(other.resource.calls).toHaveLength(1)
+  })
+
+  test('a parent deletion clears dependent rollups and fences a late cascade read', async () => {
+    const { run, resource, admin, id } = setup(undefined, undefined, [
+      new BaseProperty({ path: 'postId', reference: 'posts' }),
+    ])
+    const customer = new FakeResource({ name: 'customers', rows: [{ id }] })
+    const post = new FakeResource({
+      name: 'posts',
+      rows: [],
+      properties: [new BaseProperty({ path: 'authorId', reference: 'customers' })],
+    })
+    let remaining = 1
+    const deletion = customer.delete.bind(customer)
+    customer.delete = async (customerId) => {
+      await deletion(customerId)
+      remaining = 0
+    }
+    admin.registerResources({ resources: [customer, post] })
+    resource.read = async () => [group('2026-03-01', 'ok', remaining, 5)]
+    expect((await run()).series[0]?.points[0]?.value).toBe(1)
+
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let started!: () => void
+    const ready = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const coldDay = { from: date(1), to: new Date(+date(2) - 1) }
+    const read = resource.read
+    resource.read = async () => {
+      const snapshot = remaining
+      started()
+      await gate
+      return [group('2026-03-02', 'ok', snapshot, 5)]
+    }
+    const inFlight = run(coldDay)
+    await ready
+    try {
+      await admin.invoke({
+        method: 'post',
+        params: { resourceId: 'customers', action: 'delete', recordId: id },
+      })
+    } finally {
+      resource.read = read
+      release()
+    }
+    await inFlight
+    expect((await run()).series[0]?.points[0]?.value).toBe(0)
+    resource.read = async () => [group('2026-03-02', 'ok', remaining, 5)]
+    expect((await run(coldDay)).series[0]?.points[0]?.value).toBe(0)
   })
 
   test('a change feed invalidates just the touched hours, and an unknown batch drops all', async () => {
