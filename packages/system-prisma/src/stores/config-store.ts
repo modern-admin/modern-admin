@@ -29,6 +29,30 @@ const rowToEntry = (row: ConfigRow) =>
 export class PrismaConfigStore implements IConfigStore {
   constructor(private readonly delegate: PrismaDelegate<ConfigRow>) {}
 
+  async compareAndSet(
+    scope: ConfigScope,
+    scopeId: string | null,
+    key: string,
+    expected: unknown,
+    value: unknown,
+  ) {
+    const where = { scope, scopeId: encodeScopeId(scopeId), key }
+    if (expected === undefined) {
+      try {
+        await this.delegate.create({ data: { ...where, id: uuidv7(), value } })
+        return true
+      } catch (error) {
+        if ((error as { code?: string })?.code === 'P2002') return false
+        throw error
+      }
+    }
+    const result = await this.delegate.updateMany({
+      where: { ...where, value: { equals: expected } },
+      data: { value },
+    })
+    return result.count === 1
+  }
+
   async get(scope: ConfigScope, scopeId: string | null, key: string): Promise<unknown> {
     // findFirst instead of findUnique: tolerates accidental duplicates and
     // returns the most-recently-updated row rather than throwing.

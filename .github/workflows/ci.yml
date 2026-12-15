@@ -8,8 +8,8 @@
 #
 #   e2e   — full-stack Playwright suite in the official Playwright image.
 #           Postgres + Redis run as GitHub service containers, the
-#           schema is pushed with `prisma db push` (no checked-in
-#           migrations), and Playwright boots both dev servers itself
+#           schema is initialized from the checked-in Prisma migrations,
+#           and Playwright boots both dev servers itself
 #           (see apps/e2e/playwright.config.ts webServer entries). Excludes
 #           the visual-regression spec (see below).
 #
@@ -167,9 +167,8 @@ jobs:
       - name: Generate Prisma client
         run: bun run --filter @modern-admin/app-api-prisma prisma:generate
 
-      # No migrations are checked in — sync the schema directly.
-      - name: Push Prisma schema
-        run: bun run --filter @modern-admin/app-api-prisma prisma:push
+      - name: Deploy Prisma migrations
+        run: bun run --filter @modern-admin/app-api-prisma prisma:deploy
 
       # The api-prisma server wires ModernAdminStaticUiModule, whose middleware
       # reads `packages/web/dist/standalone/index.html` at bootstrap and throws
@@ -236,8 +235,8 @@ jobs:
       - name: Generate Prisma client
         run: bun run --filter @modern-admin/app-api-prisma prisma:generate
 
-      - name: Push Prisma schema
-        run: bun run --filter @modern-admin/app-api-prisma prisma:push
+      - name: Deploy Prisma migrations
+        run: bun run --filter @modern-admin/app-api-prisma prisma:deploy
 
       - name: Build web standalone shell
         run: bun run --filter @modern-admin/web build:standalone

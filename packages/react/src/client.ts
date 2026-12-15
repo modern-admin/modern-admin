@@ -3,6 +3,8 @@
 // us retry/dedup/caching anyway.
 
 import type {
+  AssistantAnswer,
+  AssistantPresentation,
   AggregationOpName,
   AggregationStep,
   DashboardBlob,
@@ -241,9 +243,14 @@ export interface IAdminClient {
     locale?: string,
     conversationId?: string,
     clientContext?: AiClientContext,
+    answer?: AssistantAnswer,
   ): Promise<AiAssistantChatEnqueueResponse>
   listAiAssistantChats(): Promise<AiAssistantChatHistoryItem[]>
   getAiAssistantTask(taskId: string): Promise<AiAssistantTask>
+  reviewAssistantDashboard(
+    taskId: string,
+    action?: DashboardReviewAction,
+  ): Promise<AiDashboardReview>
   getMediaGenerationSettings(): Promise<MediaGenerationSettings>
   updateMediaGenerationSettings(payload: {
     enabled: boolean
@@ -1023,6 +1030,7 @@ export class AdminClient implements IAdminClient {
     locale?: string,
     conversationId?: string,
     clientContext?: AiClientContext,
+    answer?: AssistantAnswer,
   ): Promise<AiAssistantChatEnqueueResponse> {
     return this.request<AiAssistantChatEnqueueResponse>('/admin/api/ai-assistant/chat', {
       method: 'POST',
@@ -1032,6 +1040,7 @@ export class AdminClient implements IAdminClient {
         ...(locale ? { locale } : {}),
         ...(conversationId ? { conversationId } : {}),
         ...(clientContext ? { clientContext } : {}),
+        ...(answer ? { answer } : {}),
       }),
     })
   }
@@ -1043,6 +1052,16 @@ export class AdminClient implements IAdminClient {
   async getAiAssistantTask(taskId: string): Promise<AiAssistantTask> {
     return this.request<AiAssistantTask>(
       `/admin/api/ai-assistant/tasks/${encodeURIComponent(taskId)}`,
+    )
+  }
+
+  reviewAssistantDashboard(
+    taskId: string,
+    action?: DashboardReviewAction,
+  ): Promise<AiDashboardReview> {
+    return this.request<AiDashboardReview>(
+      `/admin/api/ai-assistant/tasks/${encodeURIComponent(taskId)}/dashboard`,
+      action ? { method: 'POST', body: JSON.stringify({ action }) } : undefined,
     )
   }
 
@@ -1362,11 +1381,21 @@ export interface AiAssistantChatEnqueueResponse {
 }
 
 export interface AiAssistantChatHistoryItem {
+  presentations?: { taskId: string; index: number }[]
+  reviews?: { taskId: string; index: number }[]
   conversationId: string
   taskId: string
   title: string
   status: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   updatedAt: string
+}
+
+export type DashboardReviewAction = 'apply' | 'discard' | 'undo'
+export interface AiDashboardReview {
+  before: DashboardBlob
+  after: DashboardBlob
+  status: 'pending' | 'applied' | 'discarded' | 'undone' | 'stale'
+  messages: import('@a2ui/web_core/v1_0').AgentToRendererMessage[]
 }
 
 export interface AiAssistantTask {
@@ -1382,6 +1411,8 @@ export interface AiAssistantTask {
     citations?: AiAssistantCitation[]
     toolCalls?: Array<{ toolName: string }>
     uiActions?: AiUiAction[]
+    dashboardReview?: boolean
+    presentation?: AssistantPresentation
     [key: string]: unknown
   }
   error?: string

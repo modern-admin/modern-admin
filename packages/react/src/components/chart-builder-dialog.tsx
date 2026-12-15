@@ -40,6 +40,11 @@ import {
   ToggleGroupItem,
 } from '@modern-admin/ui'
 import {
+  isChartDateField as isDateProperty,
+  isChartGroupField as isGroupable,
+  isChartFilterField as isFilterable,
+  isChartMetricField,
+  resolveGroupByLabelResource,
   chartDefZ,
   aggregationOpZ,
   aggregationStepZ,
@@ -73,7 +78,6 @@ import { resolveRange } from '../use-dashboard-charts.js'
 import { applyTransform, makeValueFormatter } from '../dashboard/value-format.js'
 import { useI18n } from '../i18n.js'
 import { useResources } from '../hooks.js'
-import type { PropertyJSON } from '../types.js'
 import { PropertyFilterInput } from './property-filter-input.js'
 
 export interface ChartBuilderDialogProps {
@@ -117,35 +121,6 @@ const FORMAT_STYLES: NonNullable<ChartFormat['style']>[] = [
 // `custom` is intentionally excluded from the builder — the builder sets a
 // default interval; ad-hoc custom ranges are picked on the widget toolbar.
 const PRESETS = timeRangePresetZ.exclude(['custom']).options
-
-/** Date-ish heuristic for the dateField selector when adapter metadata is sparse. */
-function isDateProperty(p: { type?: string; path: string }): boolean {
-  if (p.type === 'date' || p.type === 'datetime') return true
-  const lower = p.path.toLowerCase()
-  return lower.endsWith('at') || lower.endsWith('_at') || lower.endsWith('date')
-}
-
-/**
- * Properties that make sense as a `groupBy` axis: anything that resolves to
- * a discrete column value the adapter can group on. Virtual relation columns
- * (`type: 'reference'` with `isArray: false` and no FK suffix) carry full
- * record objects in their values and would serialise to `[object Object]` —
- * exclude them so the user picks the underlying FK column instead.
- */
-function isGroupable(p: { path: string; type?: string; isArray?: boolean }): boolean {
-  if (isDateProperty(p)) return false
-  if (p.type === 'reference' && !p.isArray) {
-    // Allow scalar FK columns (named `*Id`/`*_id` with type 'reference' set
-    // via adapter override) — they group cleanly to id strings. Reject virtual
-    // relation fields whose values are objects.
-    const path = p.path
-    return path.endsWith('Id') || path.endsWith('_id')
-  }
-  if (p.type === 'json' || p.type === 'mixed') return false
-  if (p.type === 'richtext' || p.type === 'markdown' || p.type === 'textarea') return false
-  if (p.type === 'previewMedia' || p.type === 'file') return false
-  return true
-}
 
 export function ChartBuilderDialog({
   initial,
@@ -221,9 +196,7 @@ export function ChartBuilderDialog({
   const resource = resources.find((r) => r.id === resourceId)
   const properties = resource?.properties ?? []
   const dateProps = properties.filter(isDateProperty)
-  const numericProps = properties.filter(
-    (p) => !p.isArray && ['number', 'float', 'currency', 'money', 'boolean'].includes(p.type),
-  )
+  const numericProps = properties.filter(isChartMetricField)
 
   // Auto-select dateField when resource changes (skip the very first
   // render of edit-mode so we keep the saved value).
@@ -999,58 +972,6 @@ export function ChartBuilderDialog({
 }
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
-
-/**
- * Property is exposable as a filter. Excludes ids, array fields, free-form
- * blobs (json/mixed/richtext), media fields, and virtual relation columns
- * (we keep the underlying FK column so we don't list `authorId` and `author`
- * twice).
- */
-function isFilterable(p: PropertyJSON): boolean {
-  if (p.isId) return false
-  if (p.isArray) return false
-  if (p.type === 'json' || p.type === 'mixed') return false
-  if (p.type === 'richtext' || p.type === 'markdown' || p.type === 'textarea') return false
-  if (p.type === 'previewMedia' || p.type === 'file') return false
-  // Drop virtual relation columns (full objects) — keep FK siblings instead.
-  if (p.type === 'reference' && !p.isArray) {
-    const path = p.path
-    if (!(path.endsWith('Id') || path.endsWith('_id'))) return false
-  }
-  return true
-}
-
-/**
- * Resolve which resource to use for groupBy label resolution.
- *
- * 1. If the property itself is `type: 'reference'` (virtual relation field),
- *    use its `reference` resource id directly — same mechanism as the record
- *    title display in resource forms.
- * 2. If it is a raw FK column (e.g. `authorId`), look for a sibling property
- *    whose path is the FK name without the trailing `Id`/`_id` suffix AND
- *    has `reference` set. Covers the Prisma/Drizzle naming convention.
- */
-function resolveGroupByLabelResource(
-  path: string,
-  properties: ReadonlyArray<{ path: string; type: string; reference: string | null }>,
-): string {
-  if (!path) return ''
-  const prop = properties.find((p) => p.path === path)
-  if (!prop) return ''
-  // Direct reference property (virtual relation).
-  if (prop.reference) return prop.reference
-  // FK column heuristic: strip Id / _id suffix and look for sibling.
-  const base = prop.path.endsWith('_id')
-    ? prop.path.slice(0, -3)
-    : prop.path.endsWith('Id')
-      ? prop.path.slice(0, -2)
-      : ''
-  if (base) {
-    const sibling = properties.find((p) => p.path === base && p.reference)
-    if (sibling?.reference) return sibling.reference
-  }
-  return ''
-}
 
 function ThresholdEditor({
   value,

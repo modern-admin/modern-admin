@@ -372,6 +372,181 @@ test.describe('Dashboard chart builder — UI', () => {
     await expect(page.getByText('Roaming Chart')).toBeVisible()
   })
 
+  test('moves the grabbed tile with the pointer and animates a displaced neighbor', async ({
+    page,
+    request,
+  }) => {
+    await seedDashboard(request, {
+      charts: [
+        makeChartDef({ title: 'First chart', visualisation: 'kpi', step: 'all' }),
+        makeChartDef({ title: 'Second chart', visualisation: 'kpi', step: 'all', order: 1 }),
+      ],
+    })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Edit layout' }).click()
+    const grid = page.locator('[data-slot=dashboard-grid]')
+    const cell = (await grid.boundingBox())!.width / 12
+    const moving = grid.locator('[data-dragging=true]')
+    const first = page.getByRole('button', { name: 'Move First chart' })
+    const second = page.getByRole('button', { name: 'Move Second chart' })
+    const secondTile = grid.locator('[data-slot=dashboard-tile]').filter({ has: second })
+    await secondTile.evaluate((tile) => {
+      tile.addEventListener('transitionrun', (event) => {
+        if (
+          event instanceof TransitionEvent &&
+          event.target === tile &&
+          event.propertyName === 'transform'
+        ) {
+          tile.setAttribute('data-position-transition', '')
+        }
+      })
+    })
+
+    const initial = (await first.boundingBox())!
+    const pointer = { x: initial.x + 24, y: initial.y + 20 }
+    await page.mouse.move(pointer.x, pointer.y)
+    await page.mouse.down()
+    const destination = grid.locator('[data-slot=dashboard-drop-target]')
+    const snappedStart = (await destination.boundingBox())!.x
+    await page.mouse.move(pointer.x + cell * 0.3, pointer.y)
+    await expect.poll(async () => (await first.boundingBox())!.x).toBeGreaterThan(initial.x + 5)
+    expect((await destination.boundingBox())!.x).toBeCloseTo(snappedStart, 0)
+
+    await page.mouse.move(pointer.x + cell * 5.7, pointer.y, { steps: 5 })
+    await expect(secondTile).toHaveAttribute('data-position-transition', '')
+    await expect(moving).toHaveCount(1)
+    await expect
+      .poll(async () => (await destination.boundingBox())!.x)
+      .toBeGreaterThan(snappedStart + cell * 5.9)
+    await page.mouse.up()
+    await expect(destination).toHaveCount(0)
+    await expect
+      .poll(async () => (await first.boundingBox())!.x)
+      .toBeGreaterThan(initial.x + cell * 5.9)
+    await expect.poll(async () => (await second.boundingBox())!.x).toBeCloseTo(initial.x, 0)
+
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect(secondTile).toHaveCSS('transition-property', 'none')
+    const dropped = (await first.boundingBox())!
+    await page.mouse.move(dropped.x + 24, dropped.y + 20)
+    await page.mouse.down()
+    // A one-pixel wobble across the midpoint must not displace the neighbor.
+    const beforeWobble = (await destination.boundingBox())!.x
+    await page.mouse.move(dropped.x + 24 - cell / 2 - 1, dropped.y + 20)
+    await expect.poll(async () => (await first.boundingBox())!.x).toBeLessThan(dropped.x - cell / 2)
+    expect((await destination.boundingBox())!.x).toBeCloseTo(beforeWobble, 0)
+    await page.mouse.move(pointer.x, pointer.y, { steps: 5 })
+    await expect.poll(async () => (await first.boundingBox())!.x).toBeCloseTo(initial.x, 0)
+    await page.keyboard.press('Escape')
+    await page.mouse.up()
+    await expect(destination).toHaveCount(0)
+    await expect.poll(async () => (await first.boundingBox())!.x).toBeCloseTo(dropped.x, 0)
+  })
+
+  test('settles diagonally from the release point without jumping toward the grid origin', async ({
+    page,
+    request,
+  }) => {
+    await seedDashboard(request, {
+      charts: [makeChartDef({ title: 'Drag', layout: { x: 1, y: 1, w: 4, h: 4 } })],
+    })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Edit layout' }).click()
+    const tile = page.locator('[data-slot=dashboard-tile]')
+    const initial = (await tile.boundingBox())!
+    const column = initial.width / 4
+    const row = initial.height / 4
+    const x = initial.x + 24
+    const y = initial.y + 24
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + 1.75 * column, y + 1.75 * row)
+    await expect
+      .poll(async () => (await tile.boundingBox())!.x)
+      .toBeGreaterThan(initial.x + 1.7 * column)
+
+    // Measure against the grid so scrolling cannot mask a one-frame reversal.
+    const trace = await tile.evaluateHandle((element) => {
+      const points: { x: number; y: number }[] = []
+      function sample() {
+        const grid = element.parentElement!.getBoundingClientRect()
+        const rect = element.getBoundingClientRect()
+        points.push({ x: rect.x - grid.x, y: rect.y - grid.y })
+      }
+      sample()
+      const finished = new Promise<void>((resolve) => {
+        element.addEventListener(
+          'pointerup',
+          () => {
+            function frame() {
+              sample()
+              if (element.getAnimations().length) requestAnimationFrame(frame)
+              else resolve()
+            }
+            requestAnimationFrame(frame)
+          },
+          { once: true },
+        )
+      })
+      return { points, finished }
+    })
+    await page.mouse.up()
+    const points = await trace.evaluate(async ({ points, finished }) => {
+      await finished
+      return points
+    })
+    for (let i = 1; i < points.length; i++) {
+      expect(points[i]!.x).toBeGreaterThanOrEqual(points[i - 1]!.x - 0.5)
+      expect(points[i]!.y).toBeGreaterThanOrEqual(points[i - 1]!.y - 0.5)
+    }
+    expect(points.at(-1)!.x).toBeCloseTo(3 * column, 0)
+    expect(points.at(-1)!.y).toBeCloseTo(3 * row, 0)
+  })
+
+  test('resizing pushes the neighbor right until it runs out of columns', async ({
+    page,
+    request,
+  }) => {
+    await seedDashboard(request, {
+      charts: [
+        makeChartDef({ title: 'Growing', layout: { x: 0, y: 0, w: 4, h: 4 } }),
+        makeChartDef({ title: 'Neighbor', order: 1, layout: { x: 4, y: 0, w: 4, h: 4 } }),
+      ],
+    })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Edit layout' }).click()
+    const grid = page.locator('[data-slot=dashboard-grid]')
+    const column = (await grid.boundingBox())!.width / 12
+    const resize = page.getByRole('button', { name: 'Resize Growing' })
+    const neighbor = grid.locator('[data-slot=dashboard-tile]').filter({ hasText: 'Neighbor' })
+    const position = () =>
+      neighbor.evaluate((tile) => {
+        const bounds = tile.getBoundingClientRect()
+        const grid = tile.parentElement!.getBoundingClientRect()
+        return [Math.round(bounds.x - grid.x), Math.round(bounds.y - grid.y)]
+      })
+    await resize.scrollIntoViewIfNeeded()
+    const grip = (await resize.boundingBox())!
+    const grow = (steps: number) => page.mouse.move(grip.x + 12 + column * steps, grip.y + 12)
+    await grow(0)
+    await page.mouse.down()
+    await grow(2)
+    await expect.poll(position).toEqual([Math.round(6 * column), 0])
+    await grow(4)
+    await expect.poll(position).toEqual([Math.round(8 * column), 0])
+    await grow(5)
+    await expect.poll(position).toEqual([Math.round(8 * column), 4 * 56])
+    await grow(4)
+    await expect.poll(position).toEqual([Math.round(8 * column), 0])
+    await page.mouse.up()
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Edit layout' })).toBeVisible()
+    const { dashboard } = await (await request.get(adminApi('/dashboard'))).json()
+    expect(dashboard.charts[1].layout).toEqual({ x: 8, y: 0, w: 4, h: 4 })
+  })
+
   test('snaps drag and resize, cancels drafts and saves just the active group', async ({
     page,
     request,
@@ -402,10 +577,12 @@ test.describe('Dashboard chart builder — UI', () => {
     const cell = (await grid.boundingBox())!.width / 12
     const a = page.getByRole('button', { name: 'Move Sales A' })
     const b = page.getByRole('button', { name: 'Move Sales B' })
+    const oldAX = (await a.boundingBox())!.x
+    const oldBX = (await b.boundingBox())!.x
     await b.dragTo(a)
-    await expect
-      .poll(async () => (await b.boundingBox())!.x < (await a.boundingBox())!.x)
-      .toBe(true)
+    await expect.poll(async () => (await b.boundingBox())!.x).toBeCloseTo(oldAX, 0)
+    await expect.poll(async () => (await a.boundingBox())!.x).toBeCloseTo(oldBX, 0)
+    await resize.scrollIntoViewIfNeeded()
     const grip = (await resize.boundingBox())!
     await page.mouse.move(grip.x + 12, grip.y + 12)
     await page.mouse.down()

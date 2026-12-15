@@ -1,7 +1,17 @@
-import { Body, Controller, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common'
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Put,
+  Req,
+  UseGuards,
+} from '@nestjs/common'
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
 import { z } from 'zod'
-import type { CurrentAdmin } from '@modern-admin/core'
+import { assistantAnswerZ, type CurrentAdmin } from '@modern-admin/core'
 import { ModernAdminAuthGuard } from './auth.guard.js'
 import { AiAssistantService, type AiAssistantPublicSettings } from './ai-assistant.service.js'
 
@@ -12,14 +22,14 @@ interface AdminRequest {
 
 const settingsBodyZ = z.object({
   enabled: z.boolean(),
-  model: z.string().min(1).max(200),
+  model: z.string().trim().min(1).max(200),
   apiKey: z.string().max(500).optional(),
   systemPrompt: z.string().max(10_000).optional(),
 })
 
 const chatMessageZ = z.object({
   role: z.enum(['user', 'assistant']),
-  content: z.string().min(1),
+  content: z.string().refine((value) => value.trim().length > 0),
 })
 
 const clientContextZ = z
@@ -29,7 +39,11 @@ const clientContextZ = z
   .optional()
 
 const chatBodyZ = z.object({
-  messages: z.array(chatMessageZ).min(1),
+  answer: assistantAnswerZ.optional(),
+  messages: z
+    .array(chatMessageZ)
+    .min(1)
+    .refine((messages) => messages.at(-1)?.role === 'user'),
   requestId: z.string().min(1).max(120).optional(),
   conversationId: z.string().min(1).max(120).optional(),
   locale: z.string().min(2).max(20).optional(),
@@ -53,8 +67,9 @@ export class AiAssistantController {
     @Body() body: Record<string, unknown>,
     @Req() req: AdminRequest,
   ): Promise<AiAssistantPublicSettings> {
-    const parsed = settingsBodyZ.parse(body)
-    return this.aiAssistantService.updateSettings(parsed, req.currentAdmin)
+    const parsed = settingsBodyZ.safeParse(body)
+    if (!parsed.success) throw new BadRequestException()
+    return this.aiAssistantService.updateSettings(parsed.data, req.currentAdmin)
   }
 
   @Post('chat')
@@ -65,7 +80,9 @@ export class AiAssistantController {
     taskId: string
     status: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   }> {
-    const parsed = chatBodyZ.parse(body)
+    const result = chatBodyZ.safeParse(body)
+    if (!result.success) throw new BadRequestException()
+    const parsed = result.data
     return this.aiAssistantService.enqueueChat(
       parsed.messages,
       req.currentAdmin,
@@ -73,6 +90,7 @@ export class AiAssistantController {
       parsed.locale,
       parsed.conversationId,
       parsed.clientContext,
+      parsed.answer,
     )
   }
 
@@ -81,6 +99,22 @@ export class AiAssistantController {
     @Req() req: AdminRequest,
   ): Promise<Awaited<ReturnType<AiAssistantService['listChatHistory']>>> {
     return this.aiAssistantService.listChatHistory(req.currentAdmin)
+  }
+
+  @Get('tasks/:taskId/dashboard')
+  dashboardReview(@Param('taskId') taskId: string, @Req() req: AdminRequest) {
+    return this.aiAssistantService.dashboardReview(taskId, req.currentAdmin)
+  }
+
+  @Post('tasks/:taskId/dashboard')
+  decideDashboard(
+    @Param('taskId') taskId: string,
+    @Body() body: unknown,
+    @Req() req: AdminRequest,
+  ) {
+    const parsed = z.strictObject({ action: z.enum(['apply', 'discard', 'undo']) }).safeParse(body)
+    if (!parsed.success) throw new BadRequestException()
+    return this.aiAssistantService.dashboardReview(taskId, req.currentAdmin, parsed.data.action)
   }
 
   @Get('tasks/:taskId')

@@ -39,7 +39,7 @@ ensureDatabaseUrl()
  *
  * The Postgres database is provisioned via `bun run docker:up` (see
  * `docker-compose.yml`) and migrated with `bun run --cwd apps/api-prisma
- * prisma:migrate`. `SEED_DEMO=1` populates fixture rows used by the
+ * prisma:deploy`. `SEED_DEMO=1` populates fixture rows used by the
  * specs (idempotent — re-runs upsert in place).
  */
 export default defineConfig({
@@ -73,6 +73,8 @@ export default defineConfig({
         // Idempotent fixture seed used by every spec (mirrors the volumes
         // the legacy `apps/api` in-memory adapter used to ship).
         SEED_DEMO: '1',
+        SEED_DEMO_DATE: '2024-01-01',
+        SEED_DEMO_DASHBOARD: '0',
       },
     },
     {

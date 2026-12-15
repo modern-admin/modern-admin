@@ -7,7 +7,7 @@
 // against this fake — without pulling Prisma, a generator, or a database
 // into the test suite.
 
-import { uuidv7 } from '@modern-admin/core'
+import { uuidv7, valuesEqual } from '@modern-admin/core'
 
 type Where = Record<string, any>
 
@@ -39,6 +39,7 @@ const matches = (row: any, where: Where | undefined): boolean => {
       continue
     }
     if (v !== null && typeof v === 'object') {
+      if ('equals' in v && !valuesEqual(row[k], v.equals)) return false
       if ('in' in v && Array.isArray(v.in) && !v.in.includes(row[k])) return false
       if ('notIn' in v && Array.isArray(v.notIn) && v.notIn.includes(row[k])) return false
       if ('gte' in v && !(row[k] >= v.gte)) return false

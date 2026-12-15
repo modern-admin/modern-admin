@@ -38,11 +38,12 @@ bun test --cwd packages/core -t 'parses between' # a single test by name
 bun run e2e list-crud                            # a single e2e spec (path substring)
 ```
 
-Prisma (reference app; **no migrations are checked in** — the schema is pushed):
+Prisma reference app commands:
 
 ```bash
-bun run --filter @modern-admin/app-api-prisma prisma:generate   # needed before typecheck
-bun run --filter @modern-admin/app-api-prisma prisma:push
+bun run db:migrate    # apply checked-in Prisma migrations
+bun run db:generate   # needed before typecheck
+bun run db:status     # check the migration history
 bun run --filter @modern-admin/app-api-prisma prisma:studio
 ```
 
@@ -67,7 +68,7 @@ start the web app manually and then run e2e, start it on 5173.
 
 Three jobs: **check** (install → `prisma generate` → typecheck → lint →
 `format:check` → unit tests; hermetic, no services), **e2e** (Postgres/Redis service containers,
-`prisma:push`, `build:standalone`, everything except the visual-regression
+`prisma:deploy`, `build:standalone`, everything except the visual-regression
 spec), and **e2e-visual** (that spec only). Both E2E jobs run inside
 `mcr.microsoft.com/playwright:v1.66.0-noble` with browsers preinstalled; the checked-in
 `*-chromium-linux.png` baselines match byte-for-byte — regenerate baselines in

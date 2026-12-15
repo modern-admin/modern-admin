@@ -54,6 +54,8 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@a2ui/react": "0.17.1",
+    "@a2ui/web_core": "0.18.0",
     "@hookform/resolvers": "7.0.16",
     "@modern-admin/core": "workspace:^",
     "@modern-admin/i18n": "workspace:^",

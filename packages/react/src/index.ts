@@ -17,6 +17,8 @@ export {
   type AiAssistantCitation,
   type AiAssistantSettings,
   type AiAssistantTask,
+  type AiDashboardReview,
+  type DashboardReviewAction,
   type CreateMediaGenerationTaskInput,
   type MediaGenerationSettings,
   type MediaGenerationTask,

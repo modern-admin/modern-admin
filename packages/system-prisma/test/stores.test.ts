@@ -78,6 +78,17 @@ describe('PrismaWebhookStore', () => {
 })
 
 describe('PrismaConfigStore', () => {
+  it('only replaces the dashboard when the stored JSON matches', async () => {
+    const prisma = fakePrisma()
+    const { configStore } = setupPrismaSystem(prisma as never)
+    const replace = (expected: unknown, value: unknown) =>
+      configStore.compareAndSet!('global', null, 'dashboard:v1', expected, value)
+    expect(await replace(undefined, { charts: [], version: 1 })).toBeTrue()
+    expect(await replace({ version: 1, charts: [] }, { charts: ['a'] })).toBeTrue()
+    expect(await replace({ charts: [], version: 1 }, { charts: ['b'] })).toBeFalse()
+    expect(await configStore.get('global', null, 'dashboard:v1')).toEqual({ charts: ['a'] })
+  })
+
   it('upserts on set, returns value on get, lists by scope', async () => {
     const prisma = fakePrisma()
     const { configStore } = setupPrismaSystem(prisma as never)

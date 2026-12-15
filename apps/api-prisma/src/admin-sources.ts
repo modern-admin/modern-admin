@@ -26,6 +26,7 @@
 import { registerAdminSources } from '@modern-admin/app-shared'
 import type { PrismaResourceConfig } from '@modern-admin/adapter-prisma'
 import { dmmf, prisma } from './db.js'
+import { DEMO_PROBES_RESOURCE } from './demo-probes.module.js'
 
 const lowerFirst = (s: string): string =>
   s.length === 0 ? s : s.charAt(0).toLowerCase() + s.slice(1)
@@ -94,4 +95,5 @@ registerAdminSources({
   productTags: buildPrismaSource('ProductTag', 'productTags'),
   regionalContent: buildPrismaSource('RegionalContent', 'regionalContent'),
   favorites: buildPrismaSource('Favorite', 'favorites'),
+  [DEMO_PROBES_RESOURCE]: buildPrismaSource('DemoProbe', DEMO_PROBES_RESOURCE),
 })

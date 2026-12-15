@@ -140,6 +140,25 @@ describe('Drizzle retention stores', () => {
 })
 
 describe('DrizzleConfigStore.set', () => {
+  it('uses a conditional update or insert, reporting no matched rows as a conflict', async () => {
+    const { calls, db } = fakeDb()
+    const { configStore } = setupDrizzleSystem(db, systemTables)
+    const replace = (expected: unknown) =>
+      configStore.compareAndSet!('global', null, 'dashboard:v1', expected, { charts: [] })
+    expect(await replace(undefined)).toBeFalse()
+    expect(await replace({ charts: ['a'] })).toBeFalse()
+    expect(calls.map((c) => c.method)).toEqual([
+      'insert',
+      'values',
+      'onConflictDoNothing',
+      'returning',
+      'update',
+      'set',
+      'where',
+      'returning',
+    ])
+  })
+
   it('uses insert + onConflictDoUpdate for upsert semantics', async () => {
     const { calls, db } = fakeDb()
     const { configStore } = setupDrizzleSystem(db, systemTables)

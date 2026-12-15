@@ -21,6 +21,7 @@
 // pages, 18 favorites — large enough to exercise pagination, filters,
 // sorting, and time-series in the e2e suite.
 
+import { PrismaAnalyticsRollupStore } from '@modern-admin/system-prisma'
 import { prisma } from './db.js'
 import { type Prisma } from './generated/prisma/client'
 
@@ -275,11 +276,24 @@ const slugify = (text: string): string =>
     .slice(0, 60)
 
 const dayMs = 86_400_000
-const baseDate = Date.UTC(2024, 0, 1)
-const dateAt = (offsetDays: number): Date => new Date(baseDate + offsetDays * dayMs)
-
 // ─── Main seeder ─────────────────────────────────────────────────────────
-async function seedDemo(): Promise<void> {
+export async function seedDemo(): Promise<void> {
+  const fixedDay = process.env.SEED_DEMO_DATE
+  const anchor = fixedDay ? Date.parse(`${fixedDay}T00:00:00.000Z`) : Date.now()
+  if (
+    fixedDay &&
+    (!Number.isFinite(anchor) || new Date(anchor).toISOString().slice(0, 10) !== fixedDay)
+  ) {
+    throw new Error('SEED_DEMO_DATE must be a date in YYYY-MM-DD format')
+  }
+  const today = Math.floor(anchor / dayMs) * dayMs
+  const dateAt = (offsetDays: number) => new Date(today + offsetDays * dayMs)
+
+  // Keep the fixed fixture layout in Playwright. In the demo, distribute
+  // the same rows over the last 90 days without introducing future dates.
+  const recentDate = (offset: number, span = 365, fixedOffset = 0) =>
+    dateAt(fixedDay ? fixedOffset + offset : -Math.floor(((span - 1 - offset) * 90) / span))
+
   const rng = mulberry32(20240508)
   const rand = (max: number): number => Math.floor(rng() * max)
   const pick = <T>(arr: readonly T[]): T => arr[rand(arr.length)]!
@@ -385,8 +399,8 @@ async function seedDemo(): Promise<void> {
       bio: markdownBody(),
       score: Math.round(rng() * 10000) / 100,
       birthday: dateAt(-(365 * (20 + rand(40))) + rand(365)),
-      lastLoginAt: dateAt(rand(365)),
-      createdAt: dateAt(-365 + rand(365)),
+      lastLoginAt: recentDate(rand(365)),
+      createdAt: recentDate(rand(365), 365, -365),
     }
     await prisma.customer.upsert({
       where: { id },
@@ -456,7 +470,7 @@ async function seedDemo(): Promise<void> {
         readingMinutes: 1 + rand(20),
       } as Prisma.InputJsonValue,
       published: rng() > 0.2,
-      publishedAt: dateAt(rand(365)),
+      publishedAt: recentDate(rand(365)),
     }
     await prisma.post.upsert({
       where: { id: postId },
@@ -471,7 +485,7 @@ async function seedDemo(): Promise<void> {
     for (const tagIdx of chosenTagIdxs) {
       const tagId = tagIds[tagIdx]!
       const linkId = idFor('postTag', postTagAutoId++)
-      const linkData = { postId, tagId, addedAt: dateAt(rand(365)) }
+      const linkData = { postId, tagId, addedAt: recentDate(rand(365)) }
       await prisma.postTag.upsert({
         where: { postId_tagId: { postId, tagId } },
         create: { id: linkId, ...linkData },
@@ -490,7 +504,7 @@ async function seedDemo(): Promise<void> {
       authorId,
       body: paragraph(1 + rand(2)),
       rating: Math.round(rng() * 500) / 100,
-      createdAt: dateAt(rand(365)),
+      createdAt: recentDate(rand(365)),
     }
     await prisma.comment.upsert({
       where: { id },
@@ -516,7 +530,7 @@ async function seedDemo(): Promise<void> {
       inStock: rng() > 0.25,
       quantity: rand(100),
       rating: Math.round(rng() * 500) / 100,
-      launchedAt: dateAt(-365 + rand(730)),
+      launchedAt: recentDate(rand(730), 730, -365),
       // Plain URLs as upload-feature storage keys — the host's chosen
       // upload provider will serve them via its `urlTemplate`.
       thumbnail: `https://picsum.photos/seed/product-${i + 1}/400/400`,
@@ -560,7 +574,7 @@ async function seedDemo(): Promise<void> {
       region: pick(REGIONS),
       titles: titles as Prisma.InputJsonValue,
       previews: previews as Prisma.InputJsonValue,
-      publishedAt: dateAt(rand(180)),
+      publishedAt: recentDate(rand(180), 180),
     }
     await prisma.regionalContent.upsert({
       where: { id },
@@ -579,7 +593,7 @@ async function seedDemo(): Promise<void> {
       postId: kind === 'post' ? idFor('post', 1 + rand(POSTS_COUNT)) : null,
       productId: kind === 'product' ? idFor('product', 1 + rand(PRODUCTS_COUNT)) : null,
       categoryId: kind === 'category' ? categoryIds[rand(CATEGORY_NAMES.length)]! : null,
-      createdAt: dateAt(rand(365)),
+      createdAt: recentDate(rand(365)),
     }
     await prisma.favorite.upsert({
       where: { id },
@@ -587,6 +601,10 @@ async function seedDemo(): Promise<void> {
       update: data,
     })
   }
+
+  // Seed writes go through Prisma directly, so the admin mutation hooks
+  // cannot invalidate the previous and new publication dates.
+  await new PrismaAnalyticsRollupStore(prisma).invalidate('posts')
 }
 
 export async function seedDemoIfEnabled(): Promise<void> {
