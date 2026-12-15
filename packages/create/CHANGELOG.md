@@ -1,5 +1,13 @@
 # @modern-admin/create
 
+## 0.16.1
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @modern-admin/system-drizzle@0.16.1
+  - @modern-admin/system-prisma@0.16.1
+
 ## 0.16.0
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @modern-admin/core
 
+## 0.16.1
+
+### Patch Changes
+
+- [#181](https://github.com/modern-admin/modern-admin/pull/181) [`705f340`](https://github.com/modern-admin/modern-admin/commit/705f340450ecc23d0489a6166c381a84b80e4635) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Invalidate dependent analytics rollups after database cascades so charts drop deleted rows.
+
 ## 0.16.0
 
 ### Minor Changes
