@@ -7,7 +7,7 @@ export const frameworkVersions = {
   '@modern-admin/auth-better-auth': '0.16.1',
   '@modern-admin/cache-redis': '0.16.1',
   '@modern-admin/core': '0.16.1',
-  '@modern-admin/create': '0.16.1',
+  '@modern-admin/create': '0.16.2',
   '@modern-admin/feature-history': '0.16.1',
   '@modern-admin/feature-json-by-key': '0.16.1',
   '@modern-admin/feature-m2m': '0.16.1',
