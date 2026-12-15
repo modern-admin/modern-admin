@@ -312,13 +312,13 @@ export class ModernAdmin {
     if (!this.cacheDependents) {
       const map = new Map<string, { responses: Set<string>; rollups: Set<string> }>()
       const add = (dependency: string, dependent: string, storedReference = false): void => {
-        if (dependency === dependent) return
+        if (dependency === dependent && !storedReference) return
         let bucket = map.get(dependency)
         if (!bucket) {
           bucket = { responses: new Set(), rollups: new Set() }
           map.set(dependency, bucket)
         }
-        bucket.responses.add(dependent)
+        if (dependency !== dependent) bucket.responses.add(dependent)
         if (storedReference) bucket.rollups.add(dependent)
       }
       for (const resource of this.resources) {
@@ -333,6 +333,21 @@ export class ModernAdmin {
       this.cacheDependents = map
     }
     return this.cacheDependents
+  }
+
+  private async invalidateMutationRollups(resourceId: string, changed?: ParamsType[]) {
+    const dependents = this.getCacheDependents()
+    // Cascades can affect rows whose snapshots we do not have, including
+    // more rows in the original resource when references form a cycle.
+    const affected = new Set(dependents.get(resourceId)?.rollups)
+    for (const id of affected) {
+      for (const dependent of dependents.get(id)?.rollups ?? []) affected.add(dependent)
+    }
+    const cascadesToSource = affected.delete(resourceId)
+    await Promise.all([
+      this.analytics.mutation(resourceId, cascadesToSource ? undefined : changed),
+      ...Array.from(affected, (id) => this.analytics.mutation(id)),
+    ])
   }
 
   /**
@@ -353,26 +368,14 @@ export class ModernAdmin {
     recordIds: string[] = [],
     changed?: ParamsType[],
   ): Promise<void> {
-    const dependents = this.getCacheDependents()
-    // A database cascade can change dependent rows without invoking their
-    // admin actions. We don't have their row snapshots, so discard their
-    // rollups in full. Visiting a Set handles both chains and cycles.
-    const rollups = new Set([resourceId])
-    for (const id of rollups) {
-      for (const dependent of dependents.get(id)?.rollups ?? []) rollups.add(dependent)
-    }
-    await Promise.all(
-      Array.from(rollups, (id) =>
-        this.analytics.mutation(id, id === resourceId ? changed : undefined),
-      ),
-    )
+    await this.invalidateMutationRollups(resourceId, changed)
     const tags = new Set<string>([listTag(resourceId)])
     if (recordIds.length > 0) {
       for (const id of recordIds) tags.add(recordTag(resourceId, id))
     } else {
       tags.add(recordsTag(resourceId))
     }
-    for (const dependent of dependents.get(resourceId)?.responses ?? []) {
+    for (const dependent of this.getCacheDependents().get(resourceId)?.responses ?? []) {
       tags.add(listTag(dependent))
       tags.add(recordsTag(dependent))
     }
@@ -630,9 +633,9 @@ export class ModernAdmin {
           ['new', 'edit', 'delete', 'bulkDelete'].includes(actionDecorator.name())) ||
         action.invalidates === true
       )
-        await this.analytics.mutation(decorator.id)
+        await this.invalidateMutationRollups(decorator.id)
       if (Array.isArray(action.invalidates))
-        for (const id of action.invalidates) await this.analytics.mutation(id)
+        for (const id of action.invalidates) await this.invalidateMutationRollups(id)
       throw error
     }
     await this.invalidateMutationCaches(

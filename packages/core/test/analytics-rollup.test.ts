@@ -6,6 +6,7 @@ import {
   MemoryAnalyticsRollupStore,
   chartDefZ,
   uuidv7,
+  type ActionResponse,
   type RollupQuery,
   type RollupRow,
   type TimeSeriesQuery,
@@ -210,57 +211,99 @@ describe('analytics rollups', () => {
     expect(other.resource.calls).toHaveLength(1)
   })
 
-  test('a parent deletion clears dependent rollups and fences a late cascade read', async () => {
+  test.each([false, true])(
+    'a cascade fences dependent rollups (failed hook: %s)',
+    async (hookFails) => {
+      const { run, resource, admin, id } = setup(undefined, undefined, [
+        new BaseProperty({ path: 'postId', reference: 'posts' }),
+      ])
+      const customer = new FakeResource({ name: 'customers', rows: [{ id }] })
+      const post = new FakeResource({
+        name: 'posts',
+        rows: [],
+        properties: [new BaseProperty({ path: 'authorId', reference: 'customers' })],
+      })
+      let remaining = 1
+      const deletion = customer.delete.bind(customer)
+      customer.delete = async (customerId) => {
+        await deletion(customerId)
+        remaining = 0
+      }
+      admin.registerResources({
+        resources: [
+          {
+            resource: customer,
+            options: {
+              actions: {
+                delete: {
+                  after: (response: ActionResponse) => {
+                    if (hookFails) throw new Error('After hook failed')
+                    return response
+                  },
+                },
+              },
+            },
+          },
+          post,
+        ],
+      })
+      resource.read = async () => [group('2026-03-01', 'ok', remaining, 5)]
+      expect((await run()).series[0]?.points[0]?.value).toBe(1)
+
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      let started!: () => void
+      const ready = new Promise<void>((resolve) => {
+        started = resolve
+      })
+      const coldDay = { from: date(1), to: new Date(+date(2) - 1) }
+      const read = resource.read
+      resource.read = async () => {
+        const snapshot = remaining
+        started()
+        await gate
+        return [group('2026-03-02', 'ok', snapshot, 5)]
+      }
+      const inFlight = run(coldDay)
+      await ready
+      try {
+        const mutation = admin.invoke({
+          method: 'post',
+          params: { resourceId: 'customers', action: 'delete', recordId: id },
+        })
+        if (hookFails) await expect(mutation).rejects.toThrow('After hook failed')
+        else await mutation
+      } finally {
+        resource.read = read
+        release()
+      }
+      await inFlight
+      expect((await run()).series[0]?.points[0]?.value).toBe(0)
+      resource.read = async () => [group('2026-03-02', 'ok', remaining, 5)]
+      expect((await run(coldDay)).series[0]?.points[0]?.value).toBe(0)
+    },
+  )
+
+  test('a self-referencing cascade clears rollups outside the deleted parent date', async () => {
     const { run, resource, admin, id } = setup(undefined, undefined, [
-      new BaseProperty({ path: 'postId', reference: 'posts' }),
+      new BaseProperty({ path: 'parentId', reference: 'events' }),
     ])
-    const customer = new FakeResource({ name: 'customers', rows: [{ id }] })
-    const post = new FakeResource({
-      name: 'posts',
-      rows: [],
-      properties: [new BaseProperty({ path: 'authorId', reference: 'customers' })],
-    })
     let remaining = 1
-    const deletion = customer.delete.bind(customer)
-    customer.delete = async (customerId) => {
-      await deletion(customerId)
+    const deletion = resource.delete.bind(resource)
+    resource.delete = async (parentId) => {
+      await deletion(parentId)
       remaining = 0
     }
-    admin.registerResources({ resources: [customer, post] })
-    resource.read = async () => [group('2026-03-01', 'ok', remaining, 5)]
-    expect((await run()).series[0]?.points[0]?.value).toBe(1)
-
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let started!: () => void
-    const ready = new Promise<void>((resolve) => {
-      started = resolve
-    })
-    const coldDay = { from: date(1), to: new Date(+date(2) - 1) }
-    const read = resource.read
-    resource.read = async () => {
-      const snapshot = remaining
-      started()
-      await gate
-      return [group('2026-03-02', 'ok', snapshot, 5)]
-    }
-    const inFlight = run(coldDay)
-    await ready
-    try {
-      await admin.invoke({
-        method: 'post',
-        params: { resourceId: 'customers', action: 'delete', recordId: id },
-      })
-    } finally {
-      resource.read = read
-      release()
-    }
-    await inFlight
-    expect((await run()).series[0]?.points[0]?.value).toBe(0)
+    const childDay = { from: date(1), to: new Date(+date(2) - 1) }
     resource.read = async () => [group('2026-03-02', 'ok', remaining, 5)]
-    expect((await run(coldDay)).series[0]?.points[0]?.value).toBe(0)
+    expect((await run(childDay)).series[0]?.points[0]?.value).toBe(1)
+    await admin.invoke({
+      method: 'post',
+      params: { resourceId: 'events', action: 'delete', recordId: id },
+    })
+    expect((await run(childDay)).series[0]?.points[0]?.value).toBe(0)
   })
 
   test('a change feed invalidates just the touched hours, and an unknown batch drops all', async () => {
