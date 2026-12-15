@@ -1,5 +1,12 @@
 # @modern-admin/feature-history
 
+## 0.16.1
+
+### Patch Changes
+
+- Updated dependencies [[`705f340`](https://github.com/modern-admin/modern-admin/commit/705f340450ecc23d0489a6166c381a84b80e4635)]:
+  - @modern-admin/core@0.16.1
+
 ## 0.16.0
 
 ### Patch Changes
