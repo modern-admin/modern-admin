@@ -9,6 +9,29 @@
     }
   },
   "resources": {
+    "demoProbes": {
+      "label": "Demo probes",
+      "properties": {
+        "service": {
+          "label": "Service"
+        },
+        "observedAt": {
+          "label": "Checked at"
+        },
+        "available": {
+          "label": "Available"
+        },
+        "latencyMs": {
+          "label": "Latency (ms)"
+        },
+        "uptimeSec": {
+          "label": "Uptime (s)"
+        },
+        "batteryPct": {
+          "label": "Battery (%)"
+        }
+      }
+    },
     "admins": {
       "label": "Administrators",
       "properties": {

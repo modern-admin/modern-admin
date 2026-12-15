@@ -1,4 +1,4 @@
-import type { CurrentAdmin } from '@modern-admin/core'
+import type { CurrentAdmin, AssistantPresentation } from '@modern-admin/core'
 import type { AiAssistantCitation } from './ai-assistant-tools.js'
 
 export interface AiAssistantChatMessageInput {
@@ -38,6 +38,9 @@ export type AiNavigateRoute =
   | { name: 'settings'; section?: string }
 
 export interface AiAssistantTaskOutput {
+  presentation?: AssistantPresentation
+  /** The owner can request the server-side review surface for this task. */
+  dashboardReview?: boolean
   text: string
   citations: AiAssistantCitation[]
   toolCalls: Array<{ toolName: string }>

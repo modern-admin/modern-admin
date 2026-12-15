@@ -93,6 +93,14 @@ export interface IWebhookStore {
 // ─── Config ───────────────────────────────────────────────────────────────
 
 export interface IConfigStore {
+  /** Atomically replace a matching JSON value. An undefined expectation means insert only. */
+  compareAndSet?(
+    scope: ConfigScope,
+    scopeId: string | null,
+    key: string,
+    expected: unknown,
+    value: unknown,
+  ): Promise<boolean>
   get(scope: ConfigScope, scopeId: string | null, key: string): Promise<unknown>
   set(scope: ConfigScope, scopeId: string | null, key: string, value: unknown): Promise<void>
   delete(scope: ConfigScope, scopeId: string | null, key: string): Promise<void>

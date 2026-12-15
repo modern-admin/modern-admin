@@ -1,40 +1,11 @@
 import { subdayMillis, truncateDate, type ChartDef } from '@modern-admin/core'
 import type { TimeSeriesSeries, TimeSeriesStep } from '../client.js'
 
-export const shortSteps = ['second', 'minute', '5m', '15m', 'hour'] as const
+export { chartStep, shortSteps } from '@modern-admin/core'
 export type MissingValues = NonNullable<ChartDef['missingValues']>
 export interface DisplayPoint {
   date: string
   value: number | null
-}
-
-/** Bound the number of plotted buckets before fetching or filling a wide range. */
-export function chartStep(
-  step: TimeSeriesStep,
-  range: { from: string; to: string },
-): TimeSeriesStep {
-  if (step === 'all' || step === 'year') return step
-  const from = new Date(range.from)
-  const to = new Date(range.to)
-  const ms = subdayMillis(step)
-  if (ms) {
-    const end = to.getTime() + (range.to.includes('T') ? 0 : 86400000 - 1)
-    for (const candidate of shortSteps) {
-      const size = subdayMillis(candidate)!
-      if (size >= ms && end - from.getTime() < 360 * size) return candidate
-    }
-    step = 'day'
-  }
-  const maxBuckets = 180
-  if (step === 'day' && to.getTime() - from.getTime() < maxBuckets * 86_400_000) return 'day'
-  if (
-    step !== 'month' &&
-    to.getTime() - startOf(from, 'week').getTime() < maxBuckets * 7 * 86_400_000
-  )
-    return 'week'
-  const months =
-    (to.getUTCFullYear() - from.getUTCFullYear()) * 12 + to.getUTCMonth() - from.getUTCMonth()
-  return months < maxBuckets ? 'month' : 'year'
 }
 
 /** Generate a continuous sequence of UTC bucket keys spanning [from, to]. */

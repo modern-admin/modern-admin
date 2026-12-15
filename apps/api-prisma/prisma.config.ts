@@ -10,6 +10,7 @@ export default defineConfig({
     path: 'prisma/sql',
   },
   schema: 'prisma',
+  migrations: { path: 'prisma/migrations' },
   datasource: {
     url: env('DATABASE_URL'),
   },

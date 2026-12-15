@@ -16,6 +16,7 @@ import { bootstrapApp } from '@modern-admin/app-shared'
 import { auth, seedDemoUser } from './auth.js'
 import { AppModule } from './app.module.js'
 import { seedDemoIfEnabled } from './seed-demo.js'
+import { seedDemoDashboardIfEnabled } from './seed-demo-dashboard.js'
 
 void bootstrapApp({
   AppModule,
@@ -24,6 +25,7 @@ void bootstrapApp({
   preBootstrap: async () => {
     await seedDemoUser()
     await seedDemoIfEnabled()
+    await seedDemoDashboardIfEnabled()
   },
   openApi: {
     title: 'Modern Admin — Prisma Reference API',

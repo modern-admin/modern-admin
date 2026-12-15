@@ -17,7 +17,8 @@ export class AiAssistantProcessor extends WorkerHost {
     if (job.name !== AI_ASSISTANT_CHAT_JOB) {
       throw new Error(`Unsupported AI assistant job: ${job.name}`)
     }
-    return this.aiAssistantService.runChatJob(job.data)
+    const willRetry = job.attemptsMade + 1 < (job.opts.attempts ?? 1)
+    return this.aiAssistantService.runChatJob(job.data, willRetry)
   }
 
   @OnWorkerEvent('completed')
@@ -26,7 +27,7 @@ export class AiAssistantProcessor extends WorkerHost {
   }
 
   @OnWorkerEvent('failed')
-  onFailed(job: Job | undefined, error: Error): void {
-    this.logger.error(`AI assistant job ${job?.id ?? 'unknown'} failed: ${error.message}`)
+  onFailed(job: Job | undefined): void {
+    this.logger.error(`AI assistant job ${job?.id ?? 'unknown'} failed`)
   }
 }

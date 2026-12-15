@@ -257,7 +257,36 @@ export {
   type MediaGenerationStatus,
 } from './media-generation.js'
 
+// Assistant card and reply contracts
+export {
+  assistantInputZ,
+  assistantTextBlockZ,
+  assistantFields,
+  assistantAnswerZ,
+  validAssistantField,
+  assistantAnswerText,
+  type AssistantAnswer,
+  type AssistantInput,
+  type AssistantBlock,
+  type AssistantPresentation,
+} from './assistant-presentation.js'
+
 // Dashboard / chart-builder schemas + storage port
+export {
+  type Tile as DashboardTile,
+  dashboardLayout,
+  changeTile as changeDashboardTile,
+  readingOrder as dashboardReadingOrder,
+  overlaps as dashboardTilesOverlap,
+} from './dashboard/layout.js'
+export { resolveChartRange, chartStep, shortSteps } from './dashboard/range.js'
+export {
+  isDateProperty as isChartDateField,
+  isGroupable as isChartGroupField,
+  isFilterable as isChartFilterField,
+  isChartMetricField,
+  resolveGroupByLabelResource,
+} from './dashboard/fields.js'
 export {
   chartVisualisationZ,
   aggregationOpZ,

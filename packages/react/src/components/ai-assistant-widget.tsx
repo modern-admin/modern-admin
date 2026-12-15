@@ -26,7 +26,7 @@ import {
   Spinner,
 } from '@modern-admin/ui'
 import { Bot, History, MessageSquare, Plus, Send, Settings, X } from 'lucide-react'
-import { uuidv7 } from '@modern-admin/core'
+import { uuidv7, type AssistantAnswer, type AssistantPresentation } from '@modern-admin/core'
 import { useAdminClient } from '../provider.js'
 import { useFeatures } from '../hooks.js'
 import { useNotify } from '../notify.js'
@@ -43,7 +43,13 @@ import { emitDashboardReload } from '../use-dashboard-charts.js'
 import { useDialogs } from '../dialogs.js'
 import { MediaGenerationForm } from './media-generation-form.js'
 
+const DashboardReview = React.lazy(() => import('./ai-dashboard-review.js'))
+const AssistantCards = React.lazy(() => import('./ai-assistant-cards.js'))
+
 interface ChatItem {
+  presentationTaskId?: string
+  presentation?: AssistantPresentation
+  reviewTaskId?: string
   id: string
   role: 'user' | 'assistant'
   content: string
@@ -59,7 +65,12 @@ const randomId = (): string => uuidv7()
 
 const MAX_QUEUE = 5
 
-const messagesFromTask = (task: AiAssistantTask, fallbackText: string): ChatItem[] => {
+const messagesFromTask = (
+  task: AiAssistantTask,
+  fallbackText: string,
+  reviews?: AiAssistantChatHistoryItem['reviews'],
+  presentations?: AiAssistantChatHistoryItem['presentations'],
+): ChatItem[] => {
   const inputMessages = Array.isArray(task.input?.messages)
     ? (task.input.messages as AiAssistantChatMessage[])
     : []
@@ -67,6 +78,12 @@ const messagesFromTask = (task: AiAssistantTask, fallbackText: string): ChatItem
     id: `${task.id}-input-${index}`,
     role: message.role,
     content: message.content,
+    presentationTaskId:
+      message.role === 'assistant'
+        ? presentations?.find((r) => r.index === index)?.taskId
+        : undefined,
+    reviewTaskId:
+      message.role === 'assistant' ? reviews?.find((r) => r.index === index)?.taskId : undefined,
   }))
   if (task.output) {
     const text = String(task.output.text ?? '').trim()
@@ -74,6 +91,9 @@ const messagesFromTask = (task: AiAssistantTask, fallbackText: string): ChatItem
       id: `task-${task.id}`,
       role: 'assistant',
       content: text || fallbackText,
+      presentationTaskId: task.output.presentation ? task.id : undefined,
+      presentation: task.output.presentation,
+      reviewTaskId: task.output.dashboardReview ? task.id : undefined,
       citations: Array.isArray(task.output.citations) ? task.output.citations : undefined,
     })
   }
@@ -94,6 +114,14 @@ export function AiAssistantWidget(): React.ReactElement | null {
   const [conversationId, setConversationId] = React.useState(() => randomId())
   const [activeTaskId, setActiveTaskId] = React.useState<string | null>(null)
   const [queue, setQueue] = React.useState<QueuedItem[]>([])
+  // A slow enqueue or history fetch may complete after the user switched chats.
+  const activeSend = React.useRef<string | null>(null)
+  const selection = React.useRef(0)
+  const latest = React.useRef<HTMLDivElement>(null)
+  const latestId = messages.at(-1)?.id
+  React.useEffect(() => {
+    if (open && latestId) latest.current?.scrollIntoView({ block: 'start' })
+  }, [open, latestId])
 
   // Capability gate: when the host hasn't wired `aiAssistant` in
   // `ModernAdminModule.forRoot`, the `/admin/api/ai-assistant/*`
@@ -114,6 +142,7 @@ export function AiAssistantWidget(): React.ReactElement | null {
       requestId: string
       conversationId: string
       messages: AiAssistantChatMessage[]
+      answer?: AssistantAnswer
     }) => {
       // Strip the admin's basepath so the backend receives a basepath-relative
       // path (e.g. `/resources/posts/123`, not `/admin/resources/posts/123`) —
@@ -134,13 +163,20 @@ export function AiAssistantWidget(): React.ReactElement | null {
         locale,
         input.conversationId,
         pathname ? { pathname } : undefined,
+        input.answer,
       )
     },
-    onSuccess: (response) => {
-      setActiveTaskId(response.taskId)
+    onSuccess: (response, request) => {
       void queryClient.invalidateQueries({ queryKey: ['modern-admin', 'ai-assistant', 'chats'] })
+      if (request.requestId !== activeSend.current) return
+      activeSend.current = null
+      setActiveTaskId(response.taskId)
     },
-    onError: (err) => {
+    onError: (err, request) => {
+      if (request.requestId !== activeSend.current) return
+      activeSend.current = null
+      if (request.answer)
+        setMessages((prev) => prev.filter((item) => item.id !== request.requestId))
       notify.error({ message: err instanceof Error ? err.message : String(err) })
     },
   })
@@ -148,7 +184,12 @@ export function AiAssistantWidget(): React.ReactElement | null {
   const history = useQuery<AiAssistantChatHistoryItem[]>({
     queryKey: ['modern-admin', 'ai-assistant', 'chats'],
     queryFn: () => client.listAiAssistantChats(),
-    enabled: aiAvailable && open && settings.data?.configured === true,
+    enabled:
+      aiAvailable &&
+      open &&
+      settings.data?.enabled &&
+      settings.data.canChat &&
+      settings.data.configured,
   })
 
   const task = useQuery<AiAssistantTask>({
@@ -162,9 +203,17 @@ export function AiAssistantWidget(): React.ReactElement | null {
   })
 
   React.useEffect(() => {
+    if (!activeTaskId) return
+    if (task.error) {
+      notify.error({ message: task.error.message || t('aiAssistant:taskFailed') })
+      setActiveTaskId(null)
+      return
+    }
     const data = task.data
-    if (!data || !activeTaskId) return
-    if (data.status === 'succeeded' && data.output != null) {
+    if (!data || data.id !== activeTaskId) return
+    // Keep a partial-save notice in the conversation, including the context
+    // sent to the model for any queued follow-up.
+    if (data.status === 'succeeded' || (data.status === 'failed' && data.output?.text)) {
       setMessages((prev) => {
         const alreadyExists = prev.some((item) => item.id === `task-${data.id}`)
         if (alreadyExists) return prev
@@ -175,10 +224,15 @@ export function AiAssistantWidget(): React.ReactElement | null {
             id: `task-${data.id}`,
             role: 'assistant',
             content: text || t('aiAssistant:noText'),
+            presentationTaskId: data.output?.presentation ? data.id : undefined,
+            presentation: data.output?.presentation,
+            reviewTaskId: data.output?.dashboardReview ? data.id : undefined,
             citations: Array.isArray(data.output?.citations) ? data.output.citations : undefined,
           },
         ]
       })
+    }
+    if (data.status === 'succeeded') {
       setActiveTaskId(null)
       void queryClient.invalidateQueries({ queryKey: ['modern-admin', 'ai-assistant', 'chats'] })
       const uiActions = Array.isArray(data.output?.uiActions)
@@ -216,50 +270,78 @@ export function AiAssistantWidget(): React.ReactElement | null {
       return
     }
     if (data.status === 'failed' || data.status === 'cancelled') {
+      if (
+        data.output?.uiActions?.some(
+          (action) => action.kind === 'refresh' && action.target === 'dashboard',
+        )
+      ) {
+        emitDashboardReload()
+      }
       notify.error({ message: data.error ?? t('aiAssistant:taskFailed') })
+      void queryClient.invalidateQueries({ queryKey: ['modern-admin', 'ai-assistant', 'chats'] })
       setActiveTaskId(null)
     }
-  }, [activeTaskId, dialogs, navigate, notify, queryClient, task.data, t])
+  }, [activeTaskId, dialogs, navigate, notify, queryClient, task.data, task.error, t])
 
   // Send a user message immediately (assumes nothing is in flight).
   const sendChat = React.useCallback(
-    (content: string): void => {
+    (content: string, answer?: AssistantAnswer): void => {
+      if (
+        answer &&
+        (activeSend.current ||
+          activeTaskId ||
+          messages.at(-1)?.presentationTaskId !== answer.taskId)
+      )
+        return
       const userMsg: ChatItem = { id: randomId(), role: 'user', content }
+      selection.current++
+      activeSend.current = userMsg.id
       const updated = [...messages, userMsg]
       setMessages(updated)
       chat.mutate({
         requestId: userMsg.id,
+        answer,
         conversationId,
         messages: updated.map((m) => ({ role: m.role, content: m.content })),
       })
     },
-    [chat, conversationId, messages],
+    [chat, conversationId, messages, activeTaskId],
   )
 
   const startNewChat = React.useCallback((): void => {
+    selection.current++
+    activeSend.current = null
+    chat.reset()
     setConversationId(randomId())
     setMessages([])
     setInput('')
     setQueue([])
     setActiveTaskId(null)
-  }, [])
+  }, [chat])
 
   const selectChat = React.useCallback(
     async (item: AiAssistantChatHistoryItem): Promise<void> => {
+      const current = ++selection.current
       try {
         const selected = await client.getAiAssistantTask(item.taskId)
+        if (selection.current !== current) return
+        activeSend.current = null
+        chat.reset()
         setConversationId(item.conversationId)
-        setMessages(messagesFromTask(selected, t('aiAssistant:noText')))
+        setMessages(
+          messagesFromTask(selected, t('aiAssistant:noText'), item.reviews, item.presentations),
+        )
         setQueue([])
         setInput('')
         setActiveTaskId(
           selected.status === 'pending' || selected.status === 'running' ? selected.id : null,
         )
       } catch (err) {
+        if (selection.current !== current) return
         notify.error({ message: err instanceof Error ? err.message : String(err) })
       }
     },
-    [client, notify, t],
+    [chat, client, notify, t],
   )
 
   // Auto-dequeue: when nothing is in flight and queue has items, send the head.
@@ -419,7 +501,7 @@ export function AiAssistantWidget(): React.ReactElement | null {
             </div>
           ) : (
             <>
-              <ScrollArea className="flex-1 px-4 py-4">
+              <ScrollArea className="min-w-0 flex-1 px-4 py-4 [&_[data-radix-scroll-area-viewport]>div]:block!">
                 <div className="space-y-3">
                   {messages.length === 0 && (
                     <Card>
@@ -436,15 +518,20 @@ export function AiAssistantWidget(): React.ReactElement | null {
                   {messages.map((message) => (
                     <div
                       key={message.id}
+                      ref={message.id === latestId ? latest : undefined}
                       className={
-                        message.role === 'user' ? 'flex justify-end' : 'flex justify-start'
+                        message.role === 'user'
+                          ? 'flex justify-end [overflow-wrap:anywhere]'
+                          : 'flex justify-start [overflow-wrap:anywhere]'
                       }
                     >
                       <div
                         className={
                           message.role === 'user'
                             ? 'max-w-[85%] rounded-2xl bg-primary px-4 py-3 text-sm text-primary-foreground'
-                            : 'max-w-[85%] rounded-2xl border border-border bg-card px-4 py-3 text-sm'
+                            : message.reviewTaskId || message.presentationTaskId
+                              ? 'min-w-0 w-full rounded-2xl border border-border bg-card p-3 text-sm'
+                              : 'max-w-[85%] rounded-2xl border border-border bg-card px-4 py-3 text-sm'
                         }
                       >
                         {message.role === 'assistant' ? (
@@ -455,6 +542,23 @@ export function AiAssistantWidget(): React.ReactElement | null {
                           />
                         ) : (
                           <div className="whitespace-pre-wrap">{message.content}</div>
+                        )}
+                        {message.presentationTaskId && (
+                          <React.Suspense fallback={<Spinner />}>
+                            <AssistantCards
+                              taskId={message.presentationTaskId}
+                              presentation={message.presentation}
+                              enabled={
+                                message === messages.at(-1) && !isProcessing && !queue.length
+                              }
+                              onReply={sendChat}
+                            />
+                          </React.Suspense>
+                        )}
+                        {message.reviewTaskId && (
+                          <React.Suspense fallback={<Spinner />}>
+                            <DashboardReview taskId={message.reviewTaskId} />
+                          </React.Suspense>
                         )}
                         {message.citations && message.citations.length > 0 && (
                           <div className="mt-3 flex flex-wrap gap-2">

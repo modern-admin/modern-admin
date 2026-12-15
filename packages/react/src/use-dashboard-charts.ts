@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   EMPTY_DASHBOARD,
-  rollingRanges,
   dashboardBlobZ,
   uuidv7,
   type ChartDef,
@@ -9,7 +8,6 @@ import {
   type ChartGroup,
   type DashboardBlob,
   type IDashboardStore,
-  type TimeRange,
 } from '@modern-admin/core'
 import { readingOrder, type Tile } from './dashboard/layout.js'
 import type { IAdminClient, TimeSeriesMetric, TimeSeriesStep } from './client.js'
@@ -79,41 +77,7 @@ export class ServerDashboardStore implements IDashboardStore {
 
 // ─── Time-range helpers ──────────────────────────────────────────────────
 
-/**
- * Resolve an inclusive window anchored to `now`. Rolling presets use ISO
- * instants with millisecond precision. Calendar ranges use UTC dates.
- *
- * `'all'` resolves to a 10-year window ending at `now`, which is wide
- * enough for any realistic admin dataset while keeping the server's
- * date-range constraint satisfied.
- */
-export function resolveRange(
-  range: TimeRange,
-  now: Date = new Date(),
-): { from: string; to: string } {
-  if (range.preset === 'custom') return { from: range.from, to: range.to }
-  if (range.preset in rollingRanges) {
-    const seconds = rollingRanges[range.preset as keyof typeof rollingRanges]
-    return {
-      from: new Date(now.getTime() - seconds * 1000 + 1).toISOString(),
-      to: now.toISOString(),
-    }
-  }
-  const days =
-    range.preset === '7d'
-      ? 7
-      : range.preset === '30d'
-        ? 30
-        : range.preset === '90d'
-          ? 90
-          : range.preset === '1y'
-            ? 365
-            : 3650 // 'all' → 10 years
-  const to = new Date(now)
-  const from = new Date(now)
-  from.setUTCDate(from.getUTCDate() - days + 1)
-  return { from: ymd(from), to: ymd(to) }
-}
+export { resolveChartRange as resolveRange } from '@modern-admin/core'
 
 /**
  * Equal-length window immediately preceding `[from, to]`.

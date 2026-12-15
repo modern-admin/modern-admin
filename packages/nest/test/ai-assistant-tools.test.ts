@@ -3,6 +3,7 @@ import {
   BaseProperty,
   BaseRecord,
   BaseResource,
+  type ActionContext,
   type Filter,
   ModernAdmin,
   type FindOptions,
@@ -74,6 +75,12 @@ class TestResource extends BaseResource {
 }
 
 describe('buildAiAssistantTools', () => {
+  test('keeps exact ids for non-Latin and similarly named resources', () => {
+    const ids = ['order-items', 'order_items', 'заказы']
+    const admin = new ModernAdmin({ resources: ids.map((id) => new TestResource(id, id)) })
+    expect(buildAiAssistantTools({ admin }).resourceIds).toEqual(ids)
+  })
+
   test('prefers decorated resource when database resources duplicate the same table', () => {
     const admin = new ModernAdmin({
       resources: [
@@ -140,6 +147,74 @@ describe('buildAiAssistantTools', () => {
 
     const missingId = await queryTool.execute({ resourceId: 'products', action: 'show' })
     expect(missingId.error).toContain('recordId')
+  })
+
+  test('search forwards the text and adjacent pages cover every record up to the tool limit', async () => {
+    const rows = Array.from({ length: 7 }, (_, i) => ({ id: 'p' + i, name: 'item ' + i }))
+    class PagedResource extends TestResource {
+      override async find(filter: Filter, options: FindOptions) {
+        const all = await super.find(filter, options)
+        const offset = options.offset ?? 0
+        return all.slice(offset, offset + (options.limit ?? all.length))
+      }
+
+      override async search(query: string) {
+        return rows
+          .filter((row) => row.name.includes(query))
+          .map((row) => new BaseRecord(row, this))
+      }
+    }
+
+    const admin = new ModernAdmin({ resources: [new PagedResource('products', 'product', rows)] })
+    const { tools } = buildAiAssistantTools({ admin, maxRecordsPerTool: 2 })
+    const query = (input: Record<string, unknown>) =>
+      tools.query_resource!.execute!({ resourceId: 'products', ...input } as never)
+    expect(await query({ action: 'search', query: 'item 6' })).toMatchObject({
+      records: [{ id: 'p6' }],
+    })
+    for (const page of [1, 2, 3, 4]) {
+      const records = rows.slice((page - 1) * 2, page * 2).map(({ id }) => ({ id }))
+      expect(await query({ action: 'search', query: 'item', page })).toMatchObject({
+        page,
+        perPage: 2,
+        hasMore: page < 4,
+        records,
+      })
+      expect(await query({ action: 'list', page })).toMatchObject({
+        page,
+        perPage: 2,
+        total: 7,
+        records,
+      })
+    }
+    expect(await query({ action: 'list', page: 0 })).toHaveProperty('error')
+  })
+
+  test('navigation only emits actions for exposed resources and accessible records', async () => {
+    const admin = new ModernAdmin({
+      resources: [
+        new TestResource('private', 'private'),
+        {
+          resource: new TestResource('posts', 'post', [{ id: 'a' }, { id: 'b' }]),
+          options: {
+            actions: {
+              show: { isAccessible: ({ record }: ActionContext) => record?.id() === 'a' },
+            },
+          },
+        },
+      ],
+    })
+    const uiActions: import('../src/ai-assistant.types.js').AiUiAction[] = []
+    const { tools } = buildAiAssistantTools({ admin, uiActions, excludeResourceIds: ['private'] })
+    const navigate = (route: Record<string, string>) =>
+      tools.navigate_to!.execute!({ route } as never)
+    expect(await navigate({ name: 'list', resourceId: 'private' })).toHaveProperty('error')
+    expect(await navigate({ name: 'show', resourceId: 'posts', recordId: 'b' })).toHaveProperty(
+      'error',
+    )
+    const route = { name: 'show', resourceId: 'posts', recordId: 'a' } as const
+    expect(await navigate(route)).toMatchObject({ ok: true })
+    expect(uiActions).toEqual([{ kind: 'navigate', route }])
   })
 
   test('execute_sql returns JSON-safe rows', async () => {

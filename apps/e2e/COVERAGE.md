@@ -62,19 +62,19 @@ monorepo (`modern-admin-pro/apps/e2e/`) — not exercised here.
 
 ## 🟠 Important — core UI flows without coverage
 
-| Area                     | What to test                                                          |
-| ------------------------ | --------------------------------------------------------------------- |
-| ~~CSV / JSON export~~    | ✅ covered by `export-ui.spec.ts`                                     |
-| ~~Bulk actions UI~~      | ✅ covered by `bulk-actions-ui.spec.ts`                               |
-| ~~Related records tabs~~ | ✅ covered by `related-records-ui.spec.ts`                            |
-| AI Assistant             | floating "AI" button → chat, send prompt with mocked model, see reply |
-| Dashboard                | Add chart / Add group / configure / drag-drop reorder                 |
-| Settings → API keys      | create key, copy, use in `Authorization: Bearer`, revoke              |
-| Auth flows               | logout, 401 redirect, session expiry, change password                 |
-| Permissions / RBAC       | roles resource, `isAccessible` action gates                           |
-| Notifications / Toasts   | assert toasts on success / error paths                                |
-| Confirm dialogs          | custom (non-delete) confirm scenarios                                 |
-| Keyboard shortcuts       | `Ctrl+E` on show-page → edit, and other hotkeys                       |
+| Area                     | What to test                                                       |
+| ------------------------ | ------------------------------------------------------------------ |
+| ~~CSV / JSON export~~    | ✅ covered by `export-ui.spec.ts`                                  |
+| ~~Bulk actions UI~~      | ✅ covered by `bulk-actions-ui.spec.ts`                            |
+| ~~Related records tabs~~ | ✅ covered by `related-records-ui.spec.ts`                         |
+| ~~AI Assistant~~         | ✅ covered by the two chat specs below using mocked HTTP responses |
+| Dashboard                | Add chart / Add group / configure / drag-drop reorder              |
+| Settings → API keys      | create key, copy, use in `Authorization: Bearer`, revoke           |
+| Auth flows               | logout, 401 redirect, session expiry, change password              |
+| Permissions / RBAC       | roles resource, `isAccessible` action gates                        |
+| Notifications / Toasts   | assert toasts on success / error paths                             |
+| Confirm dialogs          | custom (non-delete) confirm scenarios                              |
+| Keyboard shortcuts       | `Ctrl+E` on show-page → edit, and other hotkeys                    |
 
 ## 🟡 Desirable — cross-cutting
 
@@ -108,8 +108,10 @@ Cheapest-first, highest-impact-first:
 5. ~~**`related-records-ui.spec.ts`**~~ ✅ done — Posts/Comments tabs, switch, paginate
 6. **`settings-api-keys.spec.ts`** — create API key, use in `Authorization:
 Bearer`, revoke
-7. **`ai-assistant.spec.ts`** — open chat, send prompt against mocked model,
-   verify reply
+7. **`ai-assistant-cards.spec.ts`** ✅ choice, form validation, analytics and
+   UTF-8 Markdown download from the initial reply and restored chat history
+8. **`ai-dashboard-review.spec.ts`** ✅ compare dashboard versions, apply a
+   draft and undo it in the A2UI widget
 
 ## Conventions
 

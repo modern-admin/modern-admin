@@ -3,6 +3,7 @@ import { DiscoveryModule } from '@nestjs/core'
 import { QueueModule } from '@modern-admin/queue'
 import {
   ModernAdmin,
+  type CurrentAdmin,
   type IAiTaskStore,
   type IMediaGenerationProvider,
   type IConfigStore,
@@ -99,6 +100,13 @@ export interface ModernAdminModuleOptions extends ModernAdminOptions {
     maxRecordsPerTool?: number
     maxSteps?: number
     chatRoles?: string[]
+    /**
+     * Rehydrate the current principal when a worker starts a chat turn. Return
+     * null to deny access (e.g. a deactivated account). Use this for dynamic
+     * membership or tenant claims. Without it, jobs use the id, role and email
+     * captured on submission. Extra claims are never persisted by the worker.
+     */
+    resolveCurrentAdmin?: (userId: string) => Promise<CurrentAdmin | null>
     manageRoles?: string[]
     appName?: string
     appUrl?: string
@@ -107,6 +115,9 @@ export interface ModernAdminModuleOptions extends ModernAdminOptions {
      * an `execute_sql` tool that runs read-only SELECT queries against the
      * host database, enabling aggregation, grouping, and JOIN operations that
      * the per-resource list/show/search tools cannot express.
+     * This is a separate permission. Resource allowlists, property visibility,
+     * and action hooks only shape schema hints and cannot constrain raw SQL.
+     * Restrict readable tables, columns and rows in the database itself.
      *
      * SECURITY REQUIREMENT: the implementation MUST enforce read-only access
      * at the database level — not just in application code. Acceptable options:
@@ -136,7 +147,8 @@ export interface ModernAdminModuleOptions extends ModernAdminOptions {
       /**
        * Alternative broker dispatcher. When present, the module does not
        * register its BullMQ queue/worker; the adapter must eventually invoke
-       * `AiAssistantService.runChatJob(data)` in its worker process.
+       * `AiAssistantService.runChatJob(data, willRetry)` in its worker process.
+       * Pass true when another attempt is scheduled on failure. The default is false.
        */
       dispatcher?: IAiAssistantQueueDispatcher
       attempts?: number

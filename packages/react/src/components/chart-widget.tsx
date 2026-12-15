@@ -90,7 +90,12 @@ import {
   sumSeries,
   computeDelta,
 } from '../dashboard/compare.js'
-import { timeRangePresetZ, aggregationStepZ, subdayMillis } from '@modern-admin/core'
+import {
+  timeRangePresetZ,
+  aggregationStepZ,
+  subdayMillis,
+  resolveGroupByLabelResource,
+} from '@modern-admin/core'
 import { HistoryPanel } from './history-panel.js'
 import {
   defaultMissing,
@@ -108,6 +113,7 @@ const PRESETS = timeRangePresetZ.options
 const STEPS = aggregationStepZ.exclude(['all']).options
 
 export interface ChartWidgetProps {
+  preview?: boolean
   fill: boolean
   editingLayout: boolean
   config: ChartDef
@@ -119,6 +125,7 @@ export interface ChartWidgetProps {
 }
 
 export function ChartWidget({
+  preview = false,
   config,
   fill,
   editingLayout,
@@ -149,21 +156,7 @@ export function ChartWidget({
   const effectiveLabelResource = React.useMemo(() => {
     if (config.groupByLabelResource) return config.groupByLabelResource
     if (!config.groupBy || !resourceConfig) return undefined
-    const props = resourceConfig.properties
-    const prop = props.find((p) => p.path === config.groupBy)
-    if (!prop) return undefined
-    if (prop.reference) return prop.reference
-    // FK heuristic: strip Id / _id suffix and look for a sibling reference prop.
-    const base = prop.path.endsWith('_id')
-      ? prop.path.slice(0, -3)
-      : prop.path.endsWith('Id')
-        ? prop.path.slice(0, -2)
-        : ''
-    if (base) {
-      const sibling = props.find((p) => p.path === base && p.reference)
-      if (sibling?.reference) return sibling.reference
-    }
-    return undefined
+    return resolveGroupByLabelResource(config.groupBy, resourceConfig.properties) || undefined
   }, [config.groupBy, config.groupByLabelResource, resourceConfig])
 
   const query = React.useMemo<TimeSeriesQuery>(
@@ -401,7 +394,7 @@ export function ChartWidget({
             </span>
           )}
         </CardTitle>
-        {!editingLayout && (
+        {!preview && !editingLayout && (
           <div className="flex items-center gap-1 shrink-0">
             {data?.sql && (
               <Button
@@ -470,14 +463,14 @@ export function ChartWidget({
 
       <CardContent
         className={cn(
-          'flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:p-3',
+          'flex min-h-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto p-3 sm:p-3',
           editingLayout && 'pb-9 sm:pb-9',
         )}
       >
         {/* Toolbar — quick filters + step + range + window display, all in one
             row. Hidden for unsupported adapters because changing knobs would
             have no effect. Quick filters apply immediately on change. */}
-        {!editingLayout && !unsupported && (
+        {!preview && !editingLayout && !unsupported && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             {quickFilterPaths.length > 0 &&
               resourceConfig &&
