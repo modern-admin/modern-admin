@@ -1,5 +1,15 @@
 # @modern-admin/feature-upload
 
+## 0.17.1
+
+### Patch Changes
+
+- [#189](https://github.com/modern-admin/modern-admin/pull/189) [`69a8f82`](https://github.com/modern-admin/modern-admin/commit/69a8f822e5c4fd7feb6c10bffd6e9e91c6a59198) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Preview selected records for bulk edit by intersecting the selection with the current filters. Keep the 5,000-row limit for all-matching previews.
+  
+  Retire finished entries from the shared upload sweeper. Retain removal markers separately so late saves still reject deleted uploads without scanning their history.
+- Updated dependencies [[`69a8f82`](https://github.com/modern-admin/modern-admin/commit/69a8f822e5c4fd7feb6c10bffd6e9e91c6a59198)]:
+  - @modern-admin/core@0.17.1
+
 ## 0.17.0
 
 ### Minor Changes

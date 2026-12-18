@@ -128,7 +128,7 @@
     },
     "packages/adapter-drizzle": {
       "name": "@modern-admin/adapter-drizzle",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -144,7 +144,7 @@
     },
     "packages/adapter-prisma": {
       "name": "@modern-admin/adapter-prisma",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -161,7 +161,7 @@
     },
     "packages/api-stock": {
       "name": "@modern-admin/api-stock",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "zod": "4.6.7",
@@ -174,7 +174,7 @@
     },
     "packages/auth-better-auth": {
       "name": "@modern-admin/auth-better-auth",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "zod": "4.6.7",
@@ -191,7 +191,7 @@
     },
     "packages/cache-redis": {
       "name": "@modern-admin/cache-redis",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -207,7 +207,7 @@
     },
     "packages/core": {
       "name": "@modern-admin/core",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "zod": "4.6.7",
       },
@@ -219,7 +219,7 @@
     },
     "packages/create": {
       "name": "@modern-admin/create",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "bin": {
         "create-modern-admin": "./src/cli.ts",
         "modern-admin": "./src/cli.ts",
@@ -238,7 +238,7 @@
     },
     "packages/documents": {
       "name": "@modern-admin/documents",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:*",
         "marked": "18.4.2",
@@ -251,7 +251,7 @@
     },
     "packages/feature-history": {
       "name": "@modern-admin/feature-history",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -263,7 +263,7 @@
     },
     "packages/feature-json-by-key": {
       "name": "@modern-admin/feature-json-by-key",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "@modern-admin/feature-upload": "workspace:*",
@@ -277,7 +277,7 @@
     },
     "packages/feature-m2m": {
       "name": "@modern-admin/feature-m2m",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "zod": "4.6.7",
@@ -290,7 +290,7 @@
     },
     "packages/feature-media-generation": {
       "name": "@modern-admin/feature-media-generation",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -302,7 +302,7 @@
     },
     "packages/feature-password": {
       "name": "@modern-admin/feature-password",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -314,7 +314,7 @@
     },
     "packages/feature-upload": {
       "name": "@modern-admin/feature-upload",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "zod": "4.6.7",
@@ -352,7 +352,7 @@
     },
     "packages/graphql": {
       "name": "@modern-admin/graphql",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "busboy": "1.6.0",
@@ -399,7 +399,7 @@
     },
     "packages/nest": {
       "name": "@modern-admin/nest",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/auth-better-auth": "workspace:*",
         "@modern-admin/core": "workspace:^",
@@ -442,7 +442,7 @@
     },
     "packages/queue": {
       "name": "@modern-admin/queue",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -467,7 +467,7 @@
     },
     "packages/react": {
       "name": "@modern-admin/react",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@a2ui/react": "0.17.1",
         "@a2ui/web_core": "0.18.0",
@@ -498,7 +498,7 @@
     },
     "packages/realtime": {
       "name": "@modern-admin/realtime",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "@modern-admin/nest": "workspace:^",
@@ -523,7 +523,7 @@
     },
     "packages/system-drizzle": {
       "name": "@modern-admin/system-drizzle",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -542,7 +542,7 @@
     },
     "packages/system-prisma": {
       "name": "@modern-admin/system-prisma",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -560,7 +560,7 @@
     },
     "packages/telemetry": {
       "name": "@modern-admin/telemetry",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
       },
@@ -638,7 +638,7 @@
     },
     "packages/web": {
       "name": "@modern-admin/web",
-      "version": "0.17.0",
+      "version": "0.17.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "@modern-admin/i18n": "workspace:^",
