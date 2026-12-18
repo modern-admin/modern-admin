@@ -11,7 +11,7 @@
 #   scripts/dev.sh logs    <service>       # print path to current log
 #   scripts/dev.sh tail    <service>       # follow log (Ctrl-C to stop)
 #
-# Known services: api-prisma, web.
+# Known services: api-prisma, api-tenancy, web.
 # Logs:  .dev-logs/<service>.log   (truncated each start; previous run
 #                                    rotated to <service>.prev.log)
 # PIDs:  .dev-logs/<service>.pid
@@ -19,7 +19,7 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LOG_DIR="$REPO_DIR/.dev-logs"
+LOG_DIR="${MODERN_ADMIN_DEV_LOG_DIR:-$REPO_DIR/.dev-logs}"
 
 # bun lives in ~/.bun/bin which isn't always on PATH for non-interactive shells
 export PATH="$HOME/.bun/bin:$PATH"
@@ -29,7 +29,7 @@ mkdir -p "$LOG_DIR"
 # service → working directory (relative to repo root)
 service_cwd() {
   case "$1" in
-    api-prisma)      echo "apps/api-prisma" ;;
+    api-prisma|api-tenancy) echo "apps/api-prisma" ;;
     web)             echo "apps/web" ;;
     *) return 1 ;;
   esac
@@ -39,6 +39,7 @@ service_cwd() {
 # same ports lets `reuseExistingServer: true` skip the in-test launch.
 API_PORT=3001
 WEB_PORT=5173
+TENANCY_PORT=38467
 
 # service → extra env vars (one per line, KEY=VALUE)
 service_env() {
@@ -52,6 +53,14 @@ service_env() {
       printf 'SEED_DEMO=1\n'
       printf 'SEED_DEMO_DASHBOARD=%s\n' "${SEED_DEMO_DASHBOARD:-1}"
       ;;
+    api-tenancy)
+      printf 'API_PORT=%s\n' "$TENANCY_PORT"
+      printf 'AUTH_BASE_URL=http://localhost:%s\n' "$TENANCY_PORT"
+      printf 'WEB_ORIGIN=http://localhost:%s\n' "$TENANCY_PORT"
+      printf 'REDIS_URL=%s\n' "${MODERN_ADMIN_TENANCY_REDIS_URL:-redis://127.0.0.1:6379/1}"
+      printf 'SEED_DEMO_TENANCY=1\n'
+      printf 'SEED_DEMO=0\n'
+      ;;
     web)
       printf 'WEB_PORT=%s\n' "$WEB_PORT"
       printf 'VITE_API_URL=http://localhost:%s\n' "$API_PORT"
@@ -59,7 +68,7 @@ service_env() {
   esac
 }
 
-ALL_SERVICES=(api-prisma web)
+ALL_SERVICES=(api-prisma web api-tenancy)
 DEFAULT_SERVICES=(api-prisma web)
 
 log_file() { echo "$LOG_DIR/$1.log"; }
