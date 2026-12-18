@@ -188,6 +188,7 @@ export class BulkEditService implements OnModuleInit, OnApplicationShutdown {
     const ids = new Set(
       input.selection.mode === 'selected' ? input.selection.ids : input.selection.excludeIds,
     )
+    const listIds = explicit ? [...ids] : undefined
     const samples: BulkEditPreview['samples'] = []
     const targets: Target[] = []
     const seen = new Set<string>()
@@ -200,6 +201,7 @@ export class BulkEditService implements OnModuleInit, OnApplicationShutdown {
           params: { resourceId, action: 'list' },
           query: { filters: input.filters, page, perPage: PAGE_SIZE },
           listBatch: true,
+          listIds,
         },
         principal,
       )

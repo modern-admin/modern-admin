@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import { uuidv7 } from '@modern-admin/core'
+import postgres from 'postgres'
 
 const api = 'http://localhost:3001/admin/api/resources/customers'
 const bulk = 'http://localhost:3001/admin/api/data-transfer/customers/bulk-edit'
@@ -18,6 +19,56 @@ async function current(request: APIRequestContext, id: string) {
   expect(response.ok()).toBe(true)
   return (await response.json()).record as Customer
 }
+
+test('previews selected IDs within filters on a resource with more than 5,000 matches', async ({
+  request,
+}) => {
+  const rawDatabaseUrl = process.env.DATABASE_URL
+  if (!rawDatabaseUrl) throw new Error('Bulk edit regression requires DATABASE_URL')
+  const databaseUrl = new URL(rawDatabaseUrl)
+  databaseUrl.searchParams.delete('schema')
+  const sql = postgres(databaseUrl.toString(), { max: 1 })
+  const prefix = `bulk-limit-${uuidv7()}`
+  const ids = Array.from({ length: 5_002 }, () => uuidv7())
+  try {
+    await sql`
+      insert into customer (id, name, email)
+      select id, ${prefix}, id || '@example.test'
+      from jsonb_array_elements_text(${sql.json(ids)}) as id
+    `
+    const preview = await request.post(`${bulk}/preview`, {
+      data: {
+        selection: { mode: 'selected', ids: [ids[0], ids[1]] },
+        filters: {
+          name: { operator: 'eq', value: prefix },
+          id: { operator: 'neq', value: ids[1] },
+        },
+        changes: { phone: '+15555550199' },
+      },
+    })
+    expect(preview.ok(), await preview.text()).toBe(true)
+    expect(await preview.json()).toMatchObject({
+      matched: 1,
+      total: 1,
+      samples: [{ id: ids[0] }],
+    })
+    const all = await request.post(`${bulk}/preview`, {
+      data: {
+        selection: { mode: 'all', excludeIds: [] },
+        filters: { name: { operator: 'eq', value: prefix } },
+        changes: { phone: '+15555550199' },
+      },
+    })
+    expect(all.status()).toBe(400)
+    expect(await all.json()).toMatchObject({ code: 'bulkEdit:limit' })
+  } finally {
+    try {
+      await sql`delete from customer where name = ${prefix}`
+    } finally {
+      await sql.end()
+    }
+  }
+})
 
 test('bulk edit preserves exclusions, a fixed preview, and concurrent edits', async ({
   page,
