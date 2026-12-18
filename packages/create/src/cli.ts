@@ -7,6 +7,7 @@ import {
   doctor,
   generateCode,
   parseProjectOptions,
+  projectMessage,
   upgrade,
   type GeneratorKind,
 } from './project-tools.js'
@@ -261,16 +262,15 @@ const main = async (argv: string[]): Promise<number> => {
         const options = parseProjectOptions(argv.slice(1))
         const updates = await upgrade(options)
         for (const { name, from, to } of updates) console.log(`${name} ${from} → ${to}`)
-        if (!updates.length) console.log('No dependency changes for this CLI release.')
-        else if (!options.write || options.dryRun)
-          console.log('Run with --write to apply this plan.')
-        else console.log('Review the release notes and run your project migrations.')
+        if (!updates.length) console.log(projectMessage('noUpdates'))
+        else if (!options.write || options.dryRun) console.log(projectMessage('applyPlan'))
+        else console.log(projectMessage('migrationReminder'))
         return 0
       }
-      if (!name) throw new Error('Provide a name for the generated file')
+      if (!name) throw new Error(projectMessage('nameRequired'))
       const options = parseProjectOptions(rest)
       const target = await generateCode(kind as GeneratorKind, name, options)
-      console.log(`${options.dryRun ? 'Would create' : 'Created'} ${target}`)
+      console.log(projectMessage(options.dryRun ? 'wouldCreate' : 'created', { target }))
       return 0
     } catch (error) {
       console.error((error as Error).message)

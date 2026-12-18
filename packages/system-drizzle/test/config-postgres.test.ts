@@ -59,4 +59,16 @@ describe.skipIf(!url)('Drizzle config store on PostgreSQL', () => {
     expect(await stores[0]!.get('global', null, key)).toEqual(candidates[updated.indexOf(true)])
     expect(await stores[1]!.list('global', null)).toHaveLength(1)
   })
+
+  test('pages configuration rows in key order inside the requested scope', async () => {
+    const [writer, reader] = stores
+    const scope = 'pending-uploads'
+    await writer!.set('resource', scope, 'active', { state: 'pending' })
+    await writer!.set('resource', scope, 'confirmed', { state: 'confirmed' })
+    await writer!.set('resource', 'other', 'active', { state: 'pending' })
+    const first = await reader!.listPage('resource', scope, { limit: 1 })
+    expect(first.map(({ key }) => key)).toEqual(['active'])
+    const second = await reader!.listPage('resource', scope, { limit: 1, afterKey: first[0]!.key })
+    expect(second.map(({ key }) => key)).toEqual(['confirmed'])
+  })
 })

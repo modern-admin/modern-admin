@@ -1,12 +1,31 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { builtinLocales, I18n } from '@modern-admin/i18n'
 import { generate, detectOrm, loadCanonicalPrisma, parsePrismaModels } from './generate.js'
 import { frameworkVersions } from './framework-versions.js'
 
 type DependencyFields = 'dependencies' | 'devDependencies' | 'optionalDependencies'
 type Manifest = Partial<Record<DependencyFields, Record<string, string>>>
 const dependencyFields = ['dependencies', 'devDependencies', 'optionalDependencies'] as const
+
+const terminalLocale = (process.env.LC_ALL || process.env.LC_MESSAGES || process.env.LANG || 'en')
+  .split(/[.@]/)[0]!
+  .replaceAll('_', '-')
+  .toLowerCase()
+const language = terminalLocale.split('-')[0]!
+const locale =
+  builtinLocales.find(({ code }) => code.toLowerCase() === terminalLocale) ??
+  builtinLocales.find(({ code }) => code.toLowerCase().split('-')[0] === language)
+const i18n = new I18n({
+  locales: builtinLocales,
+  defaultLocale: locale?.code,
+  fallbackLocale: 'en',
+})
+
+export function projectMessage(key: string, params?: Record<string, unknown>) {
+  return i18n.t(`cli:${key}`, params)
+}
 
 export interface ProjectCommandOptions {
   cwd: string
@@ -26,10 +45,11 @@ export function parseProjectOptions(args: string[]): ProjectCommandOptions {
     else if (argument === '--json') options.json = true
     else if (argument === '--cwd' || argument === '--config' || argument === '--role') {
       const value = args[++index]
-      if (!value || value.startsWith('-')) throw new Error(`${argument} needs a value`)
+      if (!value || value.startsWith('-'))
+        throw new Error(projectMessage('optionValue', { option: argument }))
       const key = argument === '--cwd' ? 'cwd' : argument === '--config' ? 'config' : 'role'
       options[key] = value
-    } else throw new Error(`Unknown option: ${argument}`)
+    } else throw new Error(projectMessage('unknownOption', { option: argument }))
   }
   return options
 }
@@ -42,7 +62,7 @@ export async function generateCode(
   options: ProjectCommandOptions,
 ) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*$/.test(name)) {
-    throw new Error('Use a lowercase, hyphen-separated name')
+    throw new Error(projectMessage('invalidName'))
   }
   const pascal = name
     .split('-')
@@ -98,10 +118,10 @@ export async function doctor(options: ProjectCommandOptions): Promise<Diagnostic
     report(
       installed.length ? 'ok' : 'warning',
       'packages',
-      installed.length ? installed.join(', ') : 'No Modern Admin packages declared',
+      installed.length ? installed.join(', ') : projectMessage('noPackages'),
     )
   } catch {
-    report('error', 'packages', 'Could not read package.json')
+    report('error', 'packages', projectMessage('manifestUnreadable'))
   }
   try {
     const orm = await detectOrm(options.cwd)
@@ -122,40 +142,36 @@ export async function doctor(options: ProjectCommandOptions): Promise<Diagnostic
           report(
             'error',
             'schema',
-            model.name +
-              '.' +
-              field +
-              ' should be ' +
-              type +
-              '; found ' +
-              (fields.get(field) ?? 'no field'),
+            projectMessage('schemaField', {
+              field: `${model.name}.${field}`,
+              expected: type,
+              actual: fields.get(field) ?? projectMessage('noField'),
+            }),
           )
         }
         if (
           model.name === 'MaAccount' &&
           !/@@unique\(\[\s*issuer\s*,\s*accountId\s*\]\s*[,)]/.test(definition)
         ) {
-          report('error', 'schema', 'MaAccount must have the issuer/accountId unique constraint')
+          report('error', 'schema', projectMessage('accountConstraint'))
         }
       }
-      if (missing.length) report('warning', 'schema', 'Missing ' + missing.join(', '))
-      else if (diagnostics.length === start)
-        report('ok', 'schema', 'Prisma system definitions match')
+      if (missing.length)
+        report('warning', 'schema', projectMessage('missingModels', { models: missing.join(', ') }))
+      else if (diagnostics.length === start) report('ok', 'schema', projectMessage('prismaMatches'))
     } else {
       const result = await generate({ cwd: options.cwd, orm, dryRun: true })
       report(
         result.added.length ? 'warning' : 'ok',
         'schema',
-        result.added.length
-          ? 'Verify the system table exports are included in the Drizzle schema'
-          : 'The Drizzle system schema export is present',
+        projectMessage(result.added.length ? 'drizzleMissing' : 'drizzlePresent'),
       )
     }
   } catch {
-    report('warning', 'schema', 'No supported local schema was detected')
+    report('warning', 'schema', projectMessage('noSchema'))
   }
   if (!options.config) {
-    report('warning', 'runtime', 'Pass --config to check initialized resources, roles and stores')
+    report('warning', 'runtime', projectMessage('configOption'))
     return diagnostics
   }
   try {
@@ -164,7 +180,7 @@ export async function doctor(options: ProjectCommandOptions): Promise<Diagnostic
     )) as DoctorProject
     const runtime = loaded.admin
     if (!runtime) {
-      report('error', 'resources', 'The diagnostics module must export admin')
+      report('error', 'resources', projectMessage('exportAdmin'))
       return diagnostics
     }
     const registered = new Map(
@@ -175,11 +191,15 @@ export async function doctor(options: ProjectCommandOptions): Promise<Diagnostic
     report(
       ids.length && ids.length === runtime.resources.length ? 'ok' : 'error',
       'resources',
-      ids.join(', ') || 'No resources registered',
+      ids.join(', ') || projectMessage('noResources'),
     )
     if (roles) {
       const resource = registered.get(roles)
-      report(resource?.property('permissions') ? 'ok' : 'error', 'roles', `Role resource ${roles}`)
+      report(
+        resource?.property('permissions') ? 'ok' : 'error',
+        'roles',
+        projectMessage('roleResource', { resource: roles }),
+      )
       if (resource?.property('permissions') && options.role) {
         const matrix = await runtime.getRolePermissions(options.role)
         const valid =
@@ -192,27 +212,23 @@ export async function doctor(options: ProjectCommandOptions): Promise<Diagnostic
         report(
           valid ? 'ok' : 'error',
           'role-matrix',
-          valid ? 'Permission matrix resolved' : 'Permission matrix missing or invalid',
+          projectMessage(valid ? 'matrixResolved' : 'matrixInvalid'),
         )
       }
-    } else if (options.role) report('error', 'roles', 'Set rolesResourceId to check a role matrix')
-    else report('warning', 'roles', 'Role matrix is disabled')
+    } else if (options.role) report('error', 'roles', projectMessage('rolesResourceRequired'))
+    else report('warning', 'roles', projectMessage('rolesDisabled'))
     const server = loaded.options
     if (server) {
       const config = server.configStore as { compareAndSet?: unknown } | undefined
       report(
         typeof config?.compareAndSet === 'function' ? 'ok' : 'warning',
         'dashboard',
-        'Shared dashboard writes require a config store with compareAndSet',
+        projectMessage('dashboardStore'),
       )
       if (server.aiAssistant && (!server.aiTaskStore || !config))
-        report(
-          'error',
-          'assistant',
-          'The AI assistant requires a task store and a configuration store',
-        )
+        report('error', 'assistant', projectMessage('assistantStore'))
       if (server.mediaGeneration && (!server.aiTaskStore || !config))
-        report('error', 'media', 'Configure both task and configuration stores')
+        report('error', 'media', projectMessage('mediaStore'))
       const transfer = server.dataTransfer as
         | {
             export?: { resolveCurrentAdmin?: unknown }
@@ -221,23 +237,22 @@ export async function doctor(options: ProjectCommandOptions): Promise<Diagnostic
           }
         | undefined
       if (transfer?.export && typeof transfer.export.resolveCurrentAdmin !== 'function') {
-        report('error', 'data-transfer', 'Background export requires a principal resolver')
+        report('error', 'data-transfer', projectMessage('exportResolver'))
       }
       if (
         transfer?.bulkEdit &&
         typeof (transfer.bulkEdit.resolveCurrentAdmin ?? transfer.export?.resolveCurrentAdmin) !==
           'function'
       ) {
-        report('error', 'data-transfer', 'Bulk edit requires a principal resolver')
+        report('error', 'data-transfer', projectMessage('bulkEditResolver'))
       }
       for (const [id, rule] of Object.entries(transfer?.imports ?? {})) {
         if (typeof rule.matchBy !== 'string' || !registered.get(id)?.property(rule.matchBy))
-          report('error', 'data-transfer', 'CSV import matchBy is invalid on ' + id)
+          report('error', 'data-transfer', projectMessage('invalidMatchBy', { resource: id }))
       }
-    } else
-      report('warning', 'modules', 'Export options alongside admin to check Nest module wiring')
+    } else report('warning', 'modules', projectMessage('exportOptions'))
   } catch {
-    report('error', 'runtime', 'Could not load or inspect the diagnostics module')
+    report('error', 'runtime', projectMessage('diagnosticsUnreadable'))
   }
   return diagnostics
 }
@@ -267,7 +282,7 @@ export async function upgrade(options: ProjectCommandOptions) {
     })
     if (result.exitCode !== 0) {
       await writeFile(file, original)
-      throw new Error('Dependency installation failed and package.json was restored')
+      throw new Error(projectMessage('installFailed'))
     }
   }
   return updates

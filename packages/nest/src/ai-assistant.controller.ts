@@ -12,7 +12,7 @@ import {
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
 import { z } from 'zod'
 import { assistantAnswerZ, type CurrentAdmin } from '@modern-admin/core'
-import { ModernAdminAuthGuard } from './auth.guard.js'
+import { ModernAdminAuthGuard, TenantEndpoint } from './auth.guard.js'
 import { AiAssistantService, type AiAssistantPublicSettings } from './ai-assistant.service.js'
 
 interface AdminRequest {
@@ -58,6 +58,7 @@ export class AiAssistantController {
   constructor(private readonly aiAssistantService: AiAssistantService) {}
 
   @Get('settings')
+  @TenantEndpoint()
   async getSettings(@Req() req: AdminRequest): Promise<AiAssistantPublicSettings> {
     return this.aiAssistantService.getSettings(req.currentAdmin)
   }
@@ -73,6 +74,7 @@ export class AiAssistantController {
   }
 
   @Post('chat')
+  @TenantEndpoint()
   async chat(
     @Body() body: Record<string, unknown>,
     @Req() req: AdminRequest,
@@ -95,6 +97,7 @@ export class AiAssistantController {
   }
 
   @Get('chats')
+  @TenantEndpoint()
   async listChats(
     @Req() req: AdminRequest,
   ): Promise<Awaited<ReturnType<AiAssistantService['listChatHistory']>>> {
@@ -118,6 +121,7 @@ export class AiAssistantController {
   }
 
   @Get('tasks/:taskId')
+  @TenantEndpoint()
   async getTask(
     @Param('taskId') taskId: string,
     @Req() req: AdminRequest,

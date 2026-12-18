@@ -2,11 +2,12 @@ import {
   rowToConfigEntry as rowToEntry,
   uuidv7,
   type ConfigEntry,
+  type ConfigPageOptions,
   type ConfigRow,
   type ConfigScope,
   type IConfigStore,
 } from '@modern-admin/core'
-import { and, asc, eq, isNull, type SQL } from 'drizzle-orm'
+import { and, asc, eq, gt, isNull, type SQL } from 'drizzle-orm'
 import type { DrizzleLike, SystemTables } from '../types.js'
 
 export class DrizzleConfigStore implements IConfigStore {
@@ -78,14 +79,24 @@ export class DrizzleConfigStore implements IConfigStore {
     await this.db.delete(this.table).where(this.pkCondition(scope, scopeId, key))
   }
 
-  async list(scope: ConfigScope, scopeId: string | null): Promise<ConfigEntry[]> {
+  async list(
+    scope: ConfigScope,
+    scopeId: string | null,
+    page?: ConfigPageOptions,
+  ): Promise<ConfigEntry[]> {
     const scopeIdCond =
       scopeId === null ? isNull(this.table.scopeId) : eq(this.table.scopeId, scopeId)
-    const rows = (await this.db
+    const keyCond = page?.afterKey !== undefined ? gt(this.table.key, page.afterKey) : undefined
+    const query = this.db
       .select()
       .from(this.table)
-      .where(and(eq(this.table.scope, scope), scopeIdCond))
-      .orderBy(asc(this.table.key))) as ConfigRow[]
+      .where(and(eq(this.table.scope, scope), scopeIdCond, keyCond))
+      .orderBy(asc(this.table.key))
+    const rows = (await (page ? query.limit(page.limit) : query)) as ConfigRow[]
     return rows.map(rowToEntry)
+  }
+
+  listPage(scope: ConfigScope, scopeId: string | null, page: ConfigPageOptions) {
+    return this.list(scope, scopeId, page)
   }
 }

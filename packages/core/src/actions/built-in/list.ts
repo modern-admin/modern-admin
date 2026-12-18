@@ -50,6 +50,11 @@ const populateReferences = async (
       const referencedId = prop.reference()
       if (!referencedId) return
       const path = prop.path()
+      const fields = resource.property(path)?.referenceFields()
+      if (tenant && fields && fields.length !== 1) {
+        for (const record of records) delete record.params[path]
+        return
+      }
       const ids = new Set<string>()
       for (const record of records) {
         const value = record.get(path)
@@ -59,7 +64,12 @@ const populateReferences = async (
       if (ids.size === 0) return
       let byId: Map<string, BaseRecord>
       try {
-        byId = await admin.loadReferences(referencedId, Array.from(ids), currentAdmin)
+        byId = await admin.loadReferences(
+          referencedId,
+          Array.from(ids),
+          currentAdmin,
+          fields?.length === 1 ? fields[0] : undefined,
+        )
       } catch (error) {
         if (!(error instanceof ResourceNotFoundError || error instanceof ForbiddenError))
           throw error

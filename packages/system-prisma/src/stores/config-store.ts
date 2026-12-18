@@ -1,6 +1,7 @@
 import {
   rowToConfigEntry,
   type ConfigEntry,
+  type ConfigPageOptions,
   type ConfigScope,
   type IConfigStore,
   uuidv7,
@@ -97,11 +98,24 @@ export class PrismaConfigStore implements IConfigStore {
       .catch(() => undefined)
   }
 
-  async list(scope: ConfigScope, scopeId: string | null): Promise<ConfigEntry[]> {
+  async list(
+    scope: ConfigScope,
+    scopeId: string | null,
+    page?: ConfigPageOptions,
+  ): Promise<ConfigEntry[]> {
     const rows = await this.delegate.findMany({
-      where: { scope, scopeId: encodeScopeId(scopeId) },
+      where: {
+        scope,
+        scopeId: encodeScopeId(scopeId),
+        ...(page?.afterKey !== undefined && { key: { gt: page.afterKey } }),
+      },
       orderBy: { key: 'asc' },
+      ...(page && { take: page.limit }),
     })
     return rows.map(rowToEntry)
+  }
+
+  listPage(scope: ConfigScope, scopeId: string | null, page: ConfigPageOptions) {
+    return this.list(scope, scopeId, page)
   }
 }

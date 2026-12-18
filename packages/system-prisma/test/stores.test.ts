@@ -192,6 +192,23 @@ describe('PrismaAiTaskStore', () => {
     expect(await aiTaskStore.list({ status: ['pending', 'running'] })).toHaveLength(2)
   })
 
+  it('fills a limited input search from multiple pages of newer tasks', async () => {
+    const prisma = fakePrisma()
+    const { aiTaskStore } = setupPrismaSystem(prisma as never)
+    const enqueue = (tenantScope: string, conversationId: string) =>
+      aiTaskStore.enqueue({ kind: 'assistant-chat', input: { tenantScope, conversationId } })
+    const original = await enqueue('alpha', 'reports')
+    for (let i = 0; i < 100; i++) await enqueue('beta', 'reports')
+    await enqueue('alpha', 'another chat')
+
+    expect(
+      await aiTaskStore.listByInput(
+        { tenantScope: 'alpha', conversationId: 'reports' },
+        { limit: 1 },
+      ),
+    ).toEqual([original])
+  })
+
   it('deduplicates idempotency keys and atomically claims pending work', async () => {
     const prisma = fakePrisma()
     const { aiTaskStore } = setupPrismaSystem(prisma as never)

@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { Button, Skeleton } from '@modern-admin/ui'
+import { Button, Skeleton, cn } from '@modern-admin/ui'
 import { isRecordActionAllowed } from '../action-menu.js'
 import { useI18n } from '../i18n.js'
 import { useAdminClient } from '../provider.js'
@@ -94,9 +94,13 @@ export function ViewRecordsFeedback({
 export function ViewRecordTitle({
   resource,
   record,
+  title = record.title || record.id,
+  className,
 }: {
   resource: ResourceJSON
   record: RecordJSON
+  title?: string
+  className?: string
 }) {
   const name = isRecordActionAllowed('show', resource, record)
     ? 'show'
@@ -105,12 +109,15 @@ export function ViewRecordTitle({
       : null
   return name ? (
     <Link
-      className="min-w-0 break-words font-medium hover:underline"
+      className={cn('min-w-0 break-words font-medium hover:underline', className)}
+      title={title}
       to={{ name, resourceId: resource.id, recordId: record.id }}
     >
-      {record.title || record.id}
+      {title}
     </Link>
   ) : (
-    <span className="min-w-0 break-words font-medium">{record.title || record.id}</span>
+    <span className={cn('min-w-0 break-words font-medium', className)} title={title}>
+      {title}
+    </span>
   )
 }

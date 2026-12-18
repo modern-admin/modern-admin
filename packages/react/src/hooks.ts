@@ -32,6 +32,7 @@ import type {
 import { resolveFeatures } from './types.js'
 import {
   AdminApiError,
+  isTransientAdminError,
   type AuthUiProps,
   type AuditLogQuery,
   type AuditLogResponse,
@@ -381,6 +382,7 @@ export interface CurrentUserResult {
   isLoading: boolean
   isAuthenticated: boolean
   error: Error | null
+  retry: () => void
 }
 
 /** Resolve the current admin via /admin/api/auth/me. A 401 response surfaces
@@ -399,10 +401,9 @@ export const useCurrentUser = (): CurrentUserResult => {
       }
     },
     staleTime: 30_000,
-    retry: (failureCount, err) => {
-      if (err instanceof AdminApiError && err.status === 401) return false
-      return failureCount < 1
-    },
+    retry: (failureCount, err) => failureCount < 3 && isTransientAdminError(err),
+    refetchInterval: (query) =>
+      query.state.error && isTransientAdminError(query.state.error) ? 5_000 : false,
   })
   return {
     user: query.data?.user ?? null,
@@ -411,6 +412,7 @@ export const useCurrentUser = (): CurrentUserResult => {
     isLoading: query.isLoading,
     isAuthenticated: !!query.data?.user,
     error: query.error,
+    retry: () => void query.refetch(),
   }
 }
 

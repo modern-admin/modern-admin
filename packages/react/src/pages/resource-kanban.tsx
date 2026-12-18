@@ -1,5 +1,7 @@
 import * as React from 'react'
 import {
+  Avatar,
+  AvatarFallback,
   Badge,
   Button,
   Card,
@@ -11,9 +13,10 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@modern-admin/ui'
-import { Ellipsis } from 'lucide-react'
+import { ArrowRight, Ellipsis } from 'lucide-react'
 import { evaluateShowWhen, type KanbanColumn, type ResourceViews } from '@modern-admin/core'
 import { confirmGuard } from '../action-guard.js'
 import { isRecordActionAllowed } from '../action-menu.js'
@@ -26,6 +29,12 @@ import type { ListQuery, RecordJSON, ResourceJSON } from '../types.js'
 import { useViewRecords, ViewRecordTitle, ViewRecordsFeedback } from './resource-view-records.js'
 
 type KanbanSettings = NonNullable<ResourceViews['kanban']>
+const laneTones = ['bg-chart-4', 'bg-chart-2', 'bg-chart-5', 'bg-chart-3', 'bg-chart-1'] as const
+const cardText = (record: RecordJSON, field?: string) => {
+  const value = field ? record.params[field] : undefined
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
 const UNASSIGNED = Symbol('unassigned')
 const groupKey = (value: unknown) => (value == null ? UNASSIGNED : String(value))
 
@@ -96,6 +105,7 @@ export function ResourceKanban({
       const result = await update.mutateAsync({
         id: record.id,
         payload: { [settings.groupBy]: column.value },
+        expectedVersion: record.version,
       })
       if (result.record.baseError || Object.keys(result.record.errors).length > 0) {
         notify.error({ key: 'recordViews:moveFailed' })
@@ -119,12 +129,13 @@ export function ResourceKanban({
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div
-        className="flex min-w-0 gap-3 overflow-x-auto pb-2"
+        className="grid min-w-0 items-start gap-3 overflow-x-auto rounded-lg px-0.5 pb-2 pt-0.5 focus-visible:outline-ring sm:gap-4"
+        style={{ gridTemplateColumns: `repeat(${allLanes.length}, minmax(min(15rem, 76vw), 1fr))` }}
         role="region"
         aria-label={t('recordViews:kanban')}
         tabIndex={0}
       >
-        {allLanes.map(({ column, records }) => {
+        {allLanes.map(({ column, records }, index) => {
           const key = column ? String(column.value) : undefined
           const validDrop = Boolean(dragged && column && canMove(dragged, column))
           const title = column ? label(column) : t('recordViews:other')
@@ -132,8 +143,10 @@ export function ResourceKanban({
             <Card
               key={column ? `lane-${key}` : 'other'}
               className={cn(
-                'w-64 shrink-0 gap-3 pb-3 pt-3 sm:w-72',
-                validDrop && hovered === key && 'ring-2 ring-ring',
+                'min-h-40 min-w-0 bg-muted/35 shadow-none transition-colors',
+                validDrop &&
+                  hovered === key &&
+                  'border-primary/60 bg-accent inset-ring-1 inset-ring-primary/40',
               )}
               onDragOver={(event) => {
                 if (!validDrop) return
@@ -155,13 +168,36 @@ export function ResourceKanban({
                 if (dragged && column && validDrop) void move(dragged, column)
               }}
             >
-              <CardHeader className="flex flex-row items-center justify-between gap-2 px-3">
-                <CardTitle>{title}</CardTitle>
-                <Badge variant="secondary">{records.length}</Badge>
+              <CardHeader className="flex-row items-center justify-between gap-2 px-3 py-3 sm:p-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={cn(
+                      'size-2 shrink-0 rounded-full',
+                      column ? laneTones[index % laneTones.length] : 'bg-muted-foreground',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <CardTitle className="truncate text-sm capitalize" title={title}>
+                    {title}
+                  </CardTitle>
+                </div>
+                {!result.pending && (
+                  <Badge variant="secondary" className="rounded-full tabular-nums">
+                    {records.length}
+                  </Badge>
+                )}
               </CardHeader>
-              <CardContent className="px-3">
+              <CardContent className="px-2.5 pb-2.5 sm:px-2.5 sm:pb-2.5">
                 <ul className="flex flex-col gap-2" aria-label={title}>
                   {records.map((record) => {
+                    const title =
+                      cardText(record, settings.cardTitle) ?? (record.title || record.id)
+                    const subtitle = cardText(record, settings.cardSubtitle)
+                    const initials = title
+                      .split(/\s+/)
+                      .slice(0, 2)
+                      .map((part) => Array.from(part)[0])
+                      .join('')
                     const destinations = columns.filter((destination) =>
                       canMove(record, destination),
                     )
@@ -183,11 +219,34 @@ export function ResourceKanban({
                           setHovered(undefined)
                         }}
                         className={cn(
-                          'flex min-w-0 items-start justify-between gap-2 rounded-md border border-border p-2 text-sm',
+                          'flex min-w-0 items-center gap-2.5 rounded-lg border border-border bg-card px-2.5 py-2.5 text-sm shadow-xs transition-colors hover:border-muted-foreground/50',
+                          record.id === draggedId && 'opacity-50',
                           destinations.length > 0 && 'cursor-grab',
                         )}
                       >
-                        <ViewRecordTitle resource={resource} record={record} />
+                        {subtitle && subtitle !== title && (
+                          <Avatar className="size-8 shrink-0" aria-hidden="true">
+                            <AvatarFallback className="bg-muted text-[11px] font-semibold uppercase text-muted-foreground">
+                              {initials}
+                            </AvatarFallback>
+                          </Avatar>
+                        )}
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <ViewRecordTitle
+                            resource={resource}
+                            record={record}
+                            title={title}
+                            className="truncate text-sm"
+                          />
+                          {subtitle && subtitle !== title && (
+                            <span
+                              className="truncate text-xs text-muted-foreground"
+                              title={subtitle}
+                            >
+                              {subtitle}
+                            </span>
+                          )}
+                        </div>
                         {destinations.length > 0 && (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
@@ -195,21 +254,26 @@ export function ResourceKanban({
                                 type="button"
                                 size="icon"
                                 variant="ghost"
+                                className="size-7 shrink-0 text-muted-foreground"
                                 disabled={moving}
                                 aria-label={t('recordViews:moveCard', {
-                                  record: record.title || record.id,
+                                  record: title,
                                 })}
                               >
                                 <Ellipsis />
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
+                              <DropdownMenuLabel>
+                                {t('recordViews:moveCard', { record: title })}
+                              </DropdownMenuLabel>
                               <DropdownMenuGroup>
                                 {destinations.map((destination) => (
                                   <DropdownMenuItem
                                     key={String(destination.value)}
                                     onSelect={() => void move(record, destination)}
                                   >
+                                    <ArrowRight data-icon="inline-start" />
                                     {label(destination)}
                                   </DropdownMenuItem>
                                 ))}
@@ -221,7 +285,9 @@ export function ResourceKanban({
                     )
                   })}
                   {!records.length && !result.pending && (
-                    <li className="text-sm text-muted-foreground">{t('recordViews:noCards')}</li>
+                    <li className="rounded-md border border-dashed border-border px-3 py-5 text-center text-xs text-muted-foreground">
+                      {t('recordViews:noCards')}
+                    </li>
                   )}
                 </ul>
               </CardContent>

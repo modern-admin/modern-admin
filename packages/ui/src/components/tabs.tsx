@@ -16,7 +16,7 @@ export const TabsList = ({
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      'flex h-10 w-full items-center justify-start gap-1 overflow-x-auto border-b border-border text-muted-foreground',
+      'flex min-h-10 w-full min-w-0 flex-wrap items-end justify-start gap-x-1 border-b border-border text-muted-foreground',
       className,
     )}
     {...props}
@@ -40,7 +40,7 @@ export const TabsTrigger = ({
     <TabsPrimitive.Trigger
       ref={ref}
       className={cn(
-        'relative -mb-px inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap border-b-2 border-transparent px-4 py-2 text-sm font-medium ring-offset-background transition-all',
+        'relative -mb-px inline-flex max-w-full cursor-pointer items-center justify-center gap-2 border-b-2 border-transparent px-4 py-2 text-center text-sm font-medium wrap-anywhere ring-offset-background transition-all',
         'hover:text-foreground',
         'outline-none',
         !pointerFocus && 'focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',

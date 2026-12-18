@@ -4,6 +4,53 @@ export const de: LocaleBundle = {
   code: 'de',
   name: 'Deutsch',
   dict: {
+    'cli:optionValue': '{option} benötigt einen Wert',
+    'cli:unknownOption': 'Unbekannte Option: {option}',
+    'cli:invalidName': 'Verwenden Sie einen kleingeschriebenen Namen mit Bindestrichen',
+    'cli:noPackages': 'Keine Modern-Admin-Pakete deklariert',
+    'cli:manifestUnreadable': 'package.json konnte nicht gelesen werden',
+    'cli:schemaField': 'Für {field} wird {expected} erwartet, gefunden: {actual}',
+    'cli:noField': 'Feld fehlt',
+    'cli:accountConstraint': 'MaAccount benötigt eine Eindeutigkeitsbedingung für issuer/accountId',
+    'cli:missingModels': 'Fehlende Modelle: {models}',
+    'cli:prismaMatches': 'Die Prisma-Systemdefinitionen stimmen überein',
+    'cli:drizzleMissing':
+      'Prüfen Sie, ob das Drizzle-Schema die Exporte der Systemtabellen enthält',
+    'cli:drizzlePresent': 'Der Export des Drizzle-Systemschemas ist vorhanden',
+    'cli:noSchema': 'Kein unterstütztes lokales Schema gefunden',
+    'cli:configOption':
+      'Geben Sie --config an, um initialisierte Ressourcen, Rollen und Speicher zu prüfen',
+    'cli:exportAdmin': 'Das Diagnosemodul muss admin exportieren',
+    'cli:noResources': 'Keine Ressourcen registriert',
+    'cli:roleResource': 'Rollenressource {resource}',
+    'cli:matrixResolved': 'Berechtigungsmatrix geladen',
+    'cli:matrixInvalid': 'Die Berechtigungsmatrix fehlt oder ist ungültig',
+    'cli:rolesResourceRequired':
+      'Legen Sie rolesResourceId fest, um eine Berechtigungsmatrix zu prüfen',
+    'cli:rolesDisabled': 'Die Berechtigungsmatrix ist deaktiviert',
+    'cli:dashboardStore':
+      'Das Speichern gemeinsamer Dashboards erfordert einen Konfigurationsspeicher mit compareAndSet',
+    'cli:assistantStore':
+      'Der KI-Assistent benötigt einen Aufgaben- und einen Konfigurationsspeicher',
+    'cli:mediaStore': 'Konfigurieren Sie den Aufgaben- und den Konfigurationsspeicher',
+    'cli:exportResolver':
+      'Der Hintergrundexport erfordert eine Funktion zur Auflösung der Benutzeridentität',
+    'cli:bulkEditResolver':
+      'Die Massenbearbeitung erfordert eine Funktion zur Auflösung der Benutzeridentität',
+    'cli:invalidMatchBy': 'Die CSV-Importoption matchBy ist für {resource} ungültig',
+    'cli:exportOptions':
+      'Exportieren Sie options zusammen mit admin, um die Nest-Modulkonfiguration zu prüfen',
+    'cli:diagnosticsUnreadable': 'Das Diagnosemodul konnte nicht geladen oder geprüft werden',
+    'cli:installFailed':
+      'Die Installation der Abhängigkeiten ist fehlgeschlagen und package.json wurde wiederhergestellt',
+    'cli:noUpdates': 'Keine Änderungen an Abhängigkeiten in dieser CLI-Version.',
+    'cli:applyPlan': 'Führen Sie den Befehl mit --write aus, um den Plan anzuwenden.',
+    'cli:migrationReminder':
+      'Lesen Sie die Versionshinweise und führen Sie die Projektmigrationen aus.',
+    'cli:nameRequired': 'Geben Sie einen Namen für die zu erstellende Datei an',
+    'cli:wouldCreate': 'Würde {target} erstellen',
+    'cli:created': '{target} wurde erstellt',
+
     'activity:title': 'Aktivitätscenter',
     'activity:notifications': 'Benachrichtigungen',
     'activity:jobs': 'Hintergrundaufgaben',
@@ -808,6 +855,7 @@ export const de: LocaleBundle = {
     'keyValue:noMatches': 'Keine Treffer – Enter drücken, um „{value}" zu übernehmen.',
     'aiAssistant:queue.cancel': 'Aus Warteschlange entfernen',
     'aiAssistant:title': 'KI-Assistent',
+    'aiAssistant:resize': 'Breite des Assistentenbereichs ändern',
     'aiAssistant:fab.label': 'KI-Assistenten öffnen',
     'aiAssistant:fab.short': 'KI',
     'aiAssistant:description':
@@ -834,6 +882,18 @@ export const de: LocaleBundle = {
       'Die Anfrage wurde ausgeführt, aber das Modell hat keine Textantwort zurückgegeben. Präzisieren Sie die Frage oder aktivieren Sie Debug-Logs, um das Tool-Ergebnis zu prüfen.',
     'aiAssistant:fallback.noRows': 'Für diese Anfrage wurden keine Datensätze gefunden.',
     'aiAssistant:fallback.rowsFound': 'Gefundene Zeilen: {count}.',
+    'aiAssistant:document.report': 'Bericht',
+    'aiAssistant:document.presentation': 'Präsentation',
+    'aiAssistant:document.fullscreen': 'Vollbild',
+    'aiAssistant:document.print': 'Drucken / PDF speichern',
+    'aiAssistant:document.zoom': 'Zoom',
+    'aiAssistant:document.pages': 'Seiten',
+    'aiAssistant:document.preview': 'Vorschau',
+    'aiAssistant:document.download': 'HTML herunterladen',
+    'aiAssistant:document.editPrompt': 'Überarbeite das Dokument „{title}“ (Aufgabe {id}). ',
+    'aiAssistant:document.theme': 'Design',
+    'aiAssistant:document.light': 'Hell',
+    'aiAssistant:document.dark': 'Dunkel',
     'aiAssistant:cards.submit': 'Antwort senden',
     'aiAssistant:cards.privacy':
       'Ihre Antworten werden in diesen Chat gesendet. Geben Sie keine Passwörter oder vertraulichen Daten ein.',

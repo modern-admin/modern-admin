@@ -4,6 +4,9 @@ Enable either feature per resource. Run the database migration before enabling
 the options. Prisma and Drizzle provide the required conditional writes and
 archive filtering.
 
+To try both features without configuring a resource, open **Record lifecycle**
+in the Prisma demo.
+
 ```ts
 const options = {
   optimisticLock: { field: 'revision' },
@@ -20,15 +23,19 @@ Use the adapter's field paths, so the Drizzle example sets
 
 ## Optimistic locking
 
-Modern Admin rotates the record revision on each write. Existing rows with
-an empty revision can be edited using the version returned by the API.
+The Prisma and Drizzle adapters generate a new UUID v7 revision when creating
+or updating a protected record. Existing rows can keep a null revision until
+their first write. The API reports `unversioned` for those rows.
 If another writer changes the row first, the edit is rejected atomically.
-The web form keeps the administrator's changes and offers to load the
-latest version.
+The web form keeps the administrator's changes on screen until they choose
+**Load latest version**. That button replaces the form values with the
+saved values.
 
-- REST returns `record.version`. Send its value in `If-Match: "<version>"`
-  with the edit request. A missing or stale version produces HTTP 409 with
-  the message key `record:versionConflict`.
+- REST returns `record.version` from the show action. Send its value in a
+  quoted `If-Match` header with
+  `PATCH /resources/:resourceId/records/:recordId/actions/edit`. A missing
+  or stale version produces HTTP 409 with the message key
+  `record:versionConflict`. Paths are relative to the admin API base.
 - GraphQL exposes `modernAdminVersion` on protected resources. Pass it as
   `expectedVersion` to the update mutation. A stale version produces the
   GraphQL error code `RECORD_CONFLICT`.
@@ -58,6 +65,7 @@ REST lists archived records with
 to the admin API base. In GraphQL, use the generated `<resource>Trash`
 query and `<resource>Restore` mutation.
 
-Archived rows still occupy database unique keys. The recycle bin has no
-permanent-delete action or automatic retention. Application-specific
-delete hooks must preserve any data needed to restore the record.
+Archiving and restoring a protected record also rotate its revision. Archived
+rows still occupy database unique keys. The recycle bin has no permanent-delete
+action or automatic retention. Application-specific delete hooks must preserve
+any data needed to restore the record.

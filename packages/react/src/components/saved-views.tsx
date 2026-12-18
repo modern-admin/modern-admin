@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { SavedView, SavedViewSettings } from '@modern-admin/core'
 import {
   Button,
+  cn,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -111,7 +112,9 @@ export function SavedViewsMenu({
             className="max-w-48"
           >
             <Bookmark data-icon="inline-start" />
-            <span className="truncate">{selected?.name ?? t('views:title')}</span>
+            <span className={cn('truncate', !selected && 'hidden sm:inline')}>
+              {selected?.name ?? t('views:title')}
+            </span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="max-h-[70dvh] w-60 overflow-auto">

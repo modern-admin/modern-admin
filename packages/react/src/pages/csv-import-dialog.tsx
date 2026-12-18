@@ -3,10 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Badge,
   Button,
-  DialogDescription,
   DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Field,
   FieldGroup,
   FieldLabel,
@@ -18,7 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@modern-admin/ui'
-import { Check, Download, Upload } from 'lucide-react'
+import { ArrowRight, Check, Download, FileSpreadsheet, Upload } from 'lucide-react'
 import {
   CSV_IMPORT_MAX_BYTES,
   CSV_IMPORT_MAX_ROWS,
@@ -39,6 +36,8 @@ import { useI18n } from '../i18n.js'
 import { invalidateResourceData } from '../hooks.js'
 import { useAdminClient } from '../provider.js'
 import type { ResourceJSON } from '../types.js'
+
+import { WorkflowDialogHeader } from './workflow-dialog-header.js'
 
 const delimiters = [
   { value: ',', label: 'transfer:comma' },
@@ -65,6 +64,7 @@ export function CsvImportDialog({
   const info = metadata.data
   const properties = info?.properties
   const [csv, setCsv] = React.useState('')
+  const [fileName, setFileName] = React.useState('')
   const [delimiter, setDelimiter] = React.useState<CsvDelimiter>(',')
   const [duplicates, setDuplicates] = React.useState<CsvDuplicatePolicy>('reject')
   const [manualMapping, setManualMapping] = React.useState<Array<string | null>>()
@@ -102,6 +102,7 @@ export function CsvImportDialog({
   async function loadFile(file: File | undefined) {
     resetReport()
     setCsv('')
+    setFileName(file?.name ?? '')
     setManualMapping(undefined)
     if (!file) return
     if (file.size > CSV_IMPORT_MAX_BYTES) {
@@ -185,78 +186,97 @@ export function CsvImportDialog({
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{t('transfer:import')}</DialogTitle>
-        <DialogDescription>
-          {t('transfer:importHint', { count: CSV_IMPORT_MAX_ROWS })}
-        </DialogDescription>
-      </DialogHeader>
-      <div className="flex max-h-[55dvh] flex-col gap-4 overflow-auto p-1">
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="csv-import-file">{t('transfer:file')}</FieldLabel>
-            <Input
-              id="csv-import-file"
-              type="file"
-              accept=".csv,text/csv"
-              disabled={busy}
-              onChange={(event) => void loadFile(event.currentTarget.files?.[0])}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="csv-import-delimiter">{t('transfer:delimiter')}</FieldLabel>
-            <Select
-              value={delimiter}
-              disabled={busy}
-              onValueChange={(value) => {
-                setDelimiter(value as CsvDelimiter)
-                setManualMapping(undefined)
-                resetReport()
-              }}
+      <WorkflowDialogHeader icon={Upload} title={t('transfer:import')}>
+        {t('transfer:importHint', { count: CSV_IMPORT_MAX_ROWS })}
+      </WorkflowDialogHeader>
+      <div className="flex max-h-[58dvh] min-w-0 flex-col gap-4 overflow-auto px-1 pb-1">
+        <FieldGroup className="gap-3">
+          <Field className="relative min-w-0">
+            <FieldLabel
+              htmlFor="csv-import-file"
+              className="flex min-h-20 cursor-pointer items-center gap-3 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-3 hover:bg-muted/60 focus-within:ring-2 focus-within:ring-ring"
             >
-              <SelectTrigger id="csv-import-delimiter">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectGroup>
-                  {delimiters.map(({ value, label }) => (
-                    <SelectItem key={value} value={value}>
-                      {t(label)}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border bg-background">
+                <FileSpreadsheet className="size-4" aria-hidden="true" />
+              </span>
+              <span className="flex min-w-0 flex-col items-start gap-0.5">
+                <span className="truncate">{t('transfer:file')}</span>
+                {fileName && (
+                  <span
+                    className="max-w-full truncate text-xs font-normal text-muted-foreground"
+                    title={fileName}
+                  >
+                    {fileName}
+                  </span>
+                )}
+              </span>
+              <Input
+                id="csv-import-file"
+                type="file"
+                accept=".csv,text/csv"
+                aria-label={t('transfer:file')}
+                disabled={busy}
+                className="absolute inset-0 size-full cursor-pointer opacity-0"
+                onChange={(event) => void loadFile(event.currentTarget.files?.[0])}
+              />
+            </FieldLabel>
           </Field>
-          {info && (
+          <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
             <Field>
-              <FieldLabel htmlFor="csv-import-duplicates">{t('transfer:duplicates')}</FieldLabel>
+              <FieldLabel htmlFor="csv-import-delimiter">{t('transfer:delimiter')}</FieldLabel>
               <Select
-                value={duplicates}
+                value={delimiter}
                 disabled={busy}
                 onValueChange={(value) => {
-                  setDuplicates(value as CsvDuplicatePolicy)
+                  setDelimiter(value as CsvDelimiter)
+                  setManualMapping(undefined)
                   resetReport()
                 }}
               >
-                <SelectTrigger id="csv-import-duplicates">
+                <SelectTrigger id="csv-import-delimiter">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="reject">{t('transfer:reject')}</SelectItem>
-                    <SelectItem value="skip">{t('transfer:skip')}</SelectItem>
-                    {info.canUpdate && (
-                      <SelectItem value="update">{t('transfer:update')}</SelectItem>
-                    )}
+                    {delimiters.map(({ value, label }) => (
+                      <SelectItem key={value} value={value}>
+                        {t(label)}
+                      </SelectItem>
+                    ))}
                   </SelectGroup>
                 </SelectContent>
               </Select>
             </Field>
-          )}
+            {info && (
+              <Field>
+                <FieldLabel htmlFor="csv-import-duplicates">{t('transfer:duplicates')}</FieldLabel>
+                <Select
+                  value={duplicates}
+                  disabled={busy}
+                  onValueChange={(value) => {
+                    setDuplicates(value as CsvDuplicatePolicy)
+                    resetReport()
+                  }}
+                >
+                  <SelectTrigger id="csv-import-duplicates">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="reject">{t('transfer:reject')}</SelectItem>
+                      <SelectItem value="skip">{t('transfer:skip')}</SelectItem>
+                      {info.canUpdate && (
+                        <SelectItem value="update">{t('transfer:update')}</SelectItem>
+                      )}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+          </div>
           {parsed?.header && info && (
             <>
-              <p className="text-sm text-muted-foreground">
+              <p className="border-t border-border pt-3 text-sm text-muted-foreground">
                 {t('transfer:mappingHint', {
                   field:
                     resource.properties.find((property) => property.path === info.matchBy)?.label ??
@@ -264,47 +284,59 @@ export function CsvImportDialog({
                   count: parsed.count,
                 })}
               </p>
-              {parsed.header.map((heading, index) => (
-                <Field key={index}>
-                  <FieldLabel htmlFor={`csv-import-column-${index}`} className="break-all">
-                    {heading || t('transfer:column', { index: index + 1 })}
-                  </FieldLabel>
-                  <Select
-                    value={mapping[index] ?? '__ignore__'}
-                    disabled={busy}
-                    onValueChange={(value) => {
-                      setManualMapping(
-                        mapping.map((path, i) =>
-                          i === index ? (value === '__ignore__' ? null : value) : path,
-                        ),
-                      )
-                      resetReport()
-                    }}
+              <div className="divide-y divide-border rounded-lg border border-border bg-card">
+                {parsed.header.map((heading, index) => (
+                  <Field
+                    key={index}
+                    className="grid min-w-0 items-center gap-2 px-2.5 py-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1.15fr)]"
                   >
-                    <SelectTrigger id={`csv-import-column-${index}`}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectItem value="__ignore__">{t('transfer:ignore')}</SelectItem>
-                        {info.properties.map((property) => (
-                          <SelectItem
-                            key={property.path}
-                            value={property.path}
-                            disabled={
-                              mapping[index] !== property.path && mapping.includes(property.path)
-                            }
-                          >
-                            {resource.properties.find((p) => p.path === property.path)?.label ??
-                              property.label}
-                            {property.required ? ' *' : ''}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </Field>
-              ))}
+                    <FieldLabel
+                      htmlFor={`csv-import-column-${index}`}
+                      className="min-w-0 break-words"
+                    >
+                      {heading || t('transfer:column', { index: index + 1 })}
+                    </FieldLabel>
+                    <ArrowRight
+                      className="hidden size-4 text-muted-foreground sm:block"
+                      aria-hidden="true"
+                    />
+                    <Select
+                      value={mapping[index] ?? '__ignore__'}
+                      disabled={busy}
+                      onValueChange={(value) => {
+                        setManualMapping(
+                          mapping.map((path, i) =>
+                            i === index ? (value === '__ignore__' ? null : value) : path,
+                          ),
+                        )
+                        resetReport()
+                      }}
+                    >
+                      <SelectTrigger className="w-full min-w-0" id={`csv-import-column-${index}`}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="__ignore__">{t('transfer:ignore')}</SelectItem>
+                          {info.properties.map((property) => (
+                            <SelectItem
+                              key={property.path}
+                              value={property.path}
+                              disabled={
+                                mapping[index] !== property.path && mapping.includes(property.path)
+                              }
+                            >
+                              {resource.properties.find((p) => p.path === property.path)?.label ??
+                                property.label}
+                              {property.required ? ' *' : ''}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                ))}
+              </div>
             </>
           )}
         </FieldGroup>
@@ -319,18 +351,21 @@ export function CsvImportDialog({
         )}
         {rows.length > 0 && (
           <>
-            <p role="status" className="text-sm">
-              {t('transfer:report', { ready: ready.length, written, failed })}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 p-2.5">
+              <p role="status" className="text-sm font-medium tabular-nums">
+                {t('transfer:report', { ready: ready.length, written, failed })}
+              </p>
+              <Button type="button" variant="outline" size="sm" onClick={report}>
+                <Download data-icon="inline-start" />
+                {t('transfer:downloadReport')}
+              </Button>
+            </div>
             <ul
               aria-label={t('transfer:issues')}
-              className="flex max-h-60 flex-col gap-2 overflow-auto text-sm"
+              className="divide-y divide-border rounded-lg border border-border bg-card text-sm"
             >
               {rows.map((row) => (
-                <li
-                  key={row.line}
-                  className="flex flex-col gap-1 rounded-md border border-border p-2"
-                >
+                <li key={row.line} className="flex flex-col gap-1 px-3 py-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {t('transfer:rowNumber', { line: row.line })}
                     <Badge variant={row.status === 'error' ? 'destructive' : 'secondary'}>
@@ -345,14 +380,10 @@ export function CsvImportDialog({
                 </li>
               ))}
             </ul>
-            <Button type="button" variant="outline" size="sm" onClick={report}>
-              <Download data-icon="inline-start" />
-              {t('transfer:downloadReport')}
-            </Button>
           </>
         )}
       </div>
-      <DialogFooter>
+      <DialogFooter className="flex-row flex-wrap justify-end border-t border-border pt-3">
         <Button type="button" variant="ghost" onClick={onClose}>
           {t('common:close')}
         </Button>

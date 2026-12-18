@@ -55,6 +55,8 @@ export interface AiAssistantChatJobData {
   messages: AiAssistantChatMessageInput[]
   requestId?: string
   conversationId?: string
+  tenantId?: string
+  tenantScope?: string
   locale?: string
   currentAdmin?: CurrentAdmin
   clientContext?: AiClientContext

@@ -6,6 +6,7 @@ import { isMediaLibraryKey } from './media-library.js'
 const scope = 'resource'
 const scopeId = 'modern-admin:pending-uploads'
 const retryDelay = 5 * 60 * 1000
+const sweepPageSize = 200
 const uploadEntryZ = z.object({
   providerId: z.string(),
   key: z.string(),
@@ -58,11 +59,22 @@ export class SharedPendingUploads {
 
   async sweep(now = Date.now()): Promise<number> {
     let count = 0
-    for (const { key: id, value } of await this.store.list(scope, scopeId)) {
-      const entry = uploadEntryZ.parse(value)
-      if ((entry.state === 'pending' || entry.state === 'deleting') && entry.expiresAt <= now) {
-        if (await this.remove(id, entry, value, now)) count++
+    const store = this.store
+    let entries = store.listPage
+      ? await store.listPage(scope, scopeId, { limit: sweepPageSize })
+      : await store.list(scope, scopeId)
+    while (entries.length) {
+      for (const { key: id, value } of entries) {
+        const entry = uploadEntryZ.parse(value)
+        if ((entry.state === 'pending' || entry.state === 'deleting') && entry.expiresAt <= now) {
+          if (await this.remove(id, entry, value, now)) count++
+        }
       }
+      if (!store.listPage || entries.length < sweepPageSize) break
+      entries = await store.listPage(scope, scopeId, {
+        limit: sweepPageSize,
+        afterKey: entries.at(-1)!.key,
+      })
     }
     return count
   }

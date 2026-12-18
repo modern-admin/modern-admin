@@ -4,6 +4,7 @@ import {
   type IConfigStore,
   type ModernAdmin,
   type ConfigScope,
+  type ConfigPageOptions,
 } from '@modern-admin/core'
 import { ForbiddenException } from '@nestjs/common'
 
@@ -27,6 +28,15 @@ export function tenantConfigStore(
         ...entry,
         scopeId: id,
       })),
+    ...(store.listPage
+      ? {
+          listPage: async (scope: ConfigScope, id: string | null, page: ConfigPageOptions) =>
+            (await store.listPage!(scope, scopeId(id), page)).map((entry) => ({
+              ...entry,
+              scopeId: id,
+            })),
+        }
+      : {}),
     ...(store.compareAndSet
       ? {
           compareAndSet: (

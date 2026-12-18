@@ -114,6 +114,52 @@ describe('AdminClient — injectable boundaries', () => {
   })
 })
 
+describe('AdminClient — demo session persistence', () => {
+  it('keeps demo credentials after a temporary failure and shares concurrent recovery', async () => {
+    const stored = new Map<string, string>()
+    const options = {
+      persistDemoSession: true,
+      storage: {
+        getItem: (key: string) => stored.get(key) ?? null,
+        setItem: (key: string, value: string) => void stored.set(key, value),
+        removeItem: (key: string) => void stored.delete(key),
+      },
+    }
+    await new AdminClient({
+      ...options,
+      fetchImpl: async () => Response.json({}),
+    }).login('admin@example.test', 'demo-password')
+
+    let signedIn = false
+    let signIns = 0
+    const recovery = Promise.withResolvers<void>()
+    const recovering = Promise.withResolvers<void>()
+    const client = new AdminClient({
+      ...options,
+      fetchImpl: async (input) => {
+        if (String(input).endsWith('/sign-in/email')) {
+          signIns++
+          if (signIns === 1) return new Response(null, { status: 503 })
+          recovering.resolve()
+          await recovery.promise
+          signedIn = true
+        } else if (!signedIn) {
+          return new Response(null, { status: 401 })
+        }
+        return Response.json({})
+      },
+    })
+
+    await expect(client.me()).rejects.toMatchObject({ status: 503 })
+    const me = client.me()
+    const config = client.config()
+    await recovering.promise
+    recovery.resolve()
+    await Promise.all([me, config])
+    expect(signIns).toBe(2)
+  })
+})
+
 describe('AdminClient — custom actions', () => {
   it('POSTs a resource action with the payload as the body', async () => {
     const [req] = await captureRequests((c) =>

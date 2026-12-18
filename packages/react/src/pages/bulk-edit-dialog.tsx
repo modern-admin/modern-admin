@@ -3,10 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Badge,
   Button,
-  DialogDescription,
   DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Field,
   FieldGroup,
   FieldLabel,
@@ -18,7 +15,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@modern-admin/ui'
-import { Download, X } from 'lucide-react'
+import { ArrowRight, Download, Pencil, X } from 'lucide-react'
 import {
   exportCsvCell,
   type BulkEditInput,
@@ -35,6 +32,7 @@ import { useI18n } from '../i18n.js'
 import { PropertyDisplay, PropertyEditor } from '../property-renderer.js'
 import { useAdminClient } from '../provider.js'
 import type { ListQuery, ResourceJSON } from '../types.js'
+import { WorkflowDialogHeader } from './workflow-dialog-header.js'
 
 export function BulkEditDialog({
   resource,
@@ -96,19 +94,18 @@ export function BulkEditDialog({
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{t('bulkEdit:title')}</DialogTitle>
-        <DialogDescription>
-          {t(selection.mode === 'all' ? 'bulkEdit:targetAll' : 'bulkEdit:targetSelected', {
-            count: selection.mode === 'all' ? selection.excludeIds.length : selection.ids.length,
-          })}
-        </DialogDescription>
-      </DialogHeader>
-      <div className="flex max-h-[60dvh] flex-col gap-4 overflow-auto p-1">
-        <FieldGroup>
+      <WorkflowDialogHeader icon={Pencil} title={t('bulkEdit:title')}>
+        {t(selection.mode === 'all' ? 'bulkEdit:targetAll' : 'bulkEdit:targetSelected', {
+          count: selection.mode === 'all' ? selection.excludeIds.length : selection.ids.length,
+        })}
+      </WorkflowDialogHeader>
+      <div className="flex max-h-[58dvh] min-w-0 flex-col gap-4 overflow-auto p-1">
+        <FieldGroup className="gap-3">
           {props.some((property) => !paths.includes(property.path)) && (
             <Field>
-              <FieldLabel htmlFor="bulk-edit-field">{t('bulkEdit:addField')}</FieldLabel>
+              <FieldLabel htmlFor="bulk-edit-field" className="sr-only">
+                {t('bulkEdit:addField')}
+              </FieldLabel>
               <Select value="" disabled={busy} onValueChange={(field) => change(field, undefined)}>
                 <SelectTrigger id="bulk-edit-field">
                   <SelectValue placeholder={t('bulkEdit:addField')} />
@@ -131,7 +128,7 @@ export function BulkEditDialog({
             const property = props.find((candidate) => candidate.path === field)
             if (!property) return null
             return (
-              <Field key={field}>
+              <Field key={field} className="min-w-0 rounded-lg border border-border bg-card p-3">
                 <FieldLabel htmlFor={`bulk-edit-${field}`}>{property.label}</FieldLabel>
                 {values[field] === null ? (
                   <span className="text-sm text-muted-foreground">{t('bulkEdit:emptyValue')}</span>
@@ -185,8 +182,14 @@ export function BulkEditDialog({
           </p>
         )}
         {preview && (
-          <section aria-label={t('bulkEdit:preview')} className="flex flex-col gap-2">
-            <p role="status" className="text-sm">
+          <section
+            aria-label={t('bulkEdit:preview')}
+            className="flex flex-col gap-2.5 border-t border-border pt-3"
+          >
+            <p
+              role="status"
+              className="rounded-lg border border-border bg-muted/40 p-2.5 text-sm font-medium tabular-nums"
+            >
               {t('bulkEdit:previewCount', { ...preview })}
             </p>
             <ul className="flex flex-col gap-2 text-sm">
@@ -195,18 +198,23 @@ export function BulkEditDialog({
                   key={sample.id}
                   className="flex flex-col gap-1 rounded-md border border-border p-2"
                 >
-                  <span className="break-all font-medium">{sample.id}</span>
+                  <span className="truncate text-sm font-medium" title={sample.title || sample.id}>
+                    {sample.title || sample.id}
+                  </span>
                   {sample.changes.map(({ field, before, after }) => {
                     const property = props.find((p) => p.path === field)
                     if (!property) return null
                     return (
                       <div key={field} className="flex flex-wrap items-baseline gap-2">
                         <span className="font-medium">{property.label}</span>
-                        <span className="text-muted-foreground">
+                        <span className="break-all rounded bg-muted/60 px-1.5 py-0.5 text-muted-foreground">
                           <PropertyDisplay property={property} value={before} />
                         </span>
-                        <span aria-hidden="true">→</span>
-                        <span>
+                        <ArrowRight
+                          className="size-3.5 self-center text-muted-foreground"
+                          aria-hidden="true"
+                        />
+                        <span className="break-all rounded bg-primary/10 px-1.5 py-0.5 text-foreground">
                           <PropertyDisplay property={property} value={after} />
                         </span>
                       </div>
@@ -218,50 +226,72 @@ export function BulkEditDialog({
           </section>
         )}
         {Boolean(jobs.data?.jobs.length) && (
-          <ul aria-label={t('bulkEdit:jobs')} className="flex flex-col gap-2">
-            {jobs.data!.jobs.map((job) => (
-              <li key={job.id} className="flex flex-col gap-2 rounded-md border border-border p-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm font-medium">
-                    {new Date(job.createdAt).toLocaleString(locale)}
-                  </span>
-                  <Badge variant={job.status === 'failed' ? 'destructive' : 'secondary'}>
-                    {t(
-                      job.status === 'cancelling'
-                        ? 'bulkEdit:cancelling'
-                        : `transfer:job.${job.status}`,
-                    )}
-                  </Badge>
-                </div>
-                {active(job) && (
-                  <Progress
-                    aria-label={t('bulkEdit:jobs')}
-                    value={(100 * job.processed) / job.total}
-                  />
-                )}
-                <p className="text-xs text-muted-foreground">
-                  {t('bulkEdit:progress', { ...job })}
-                </p>
-                <div className="flex flex-wrap justify-end gap-2">
-                  {active(job) && job.status !== 'cancelling' && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(async () => {
-                          await client.cancel(resource.id, job.id)
-                          await cache.cancelQueries({ queryKey: jobsKey, exact: true })
-                          await jobs.refetch()
-                        })
-                      }
-                    >
-                      {t('common:cancel')}
-                    </Button>
+          <section className="flex flex-col gap-2.5 border-t border-border pt-3">
+            <h3 className="text-sm font-semibold">{t('bulkEdit:jobs')}</h3>
+            <ul aria-label={t('bulkEdit:jobs')} className="flex flex-col gap-2">
+              {jobs.data!.jobs.map((job) => (
+                <li
+                  key={job.id}
+                  className="flex flex-col gap-2 rounded-md border border-border p-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium">
+                      {new Date(job.createdAt).toLocaleString(locale)}
+                    </span>
+                    <Badge variant={job.status === 'failed' ? 'destructive' : 'secondary'}>
+                      {t(
+                        job.status === 'cancelling'
+                          ? 'bulkEdit:cancelling'
+                          : `transfer:job.${job.status}`,
+                      )}
+                    </Badge>
+                  </div>
+                  {active(job) && (
+                    <Progress
+                      aria-label={t('bulkEdit:jobs')}
+                      value={(100 * job.processed) / job.total}
+                    />
                   )}
-                  {(job.status === 'cancelled' || job.status === 'failed') &&
-                    job.processed < job.total && (
+                  <p className="text-xs text-muted-foreground">
+                    {t('bulkEdit:progress', { ...job })}
+                  </p>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    {active(job) && job.status !== 'cancelling' && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          void act(async () => {
+                            await client.cancel(resource.id, job.id)
+                            await cache.cancelQueries({ queryKey: jobsKey, exact: true })
+                            await jobs.refetch()
+                          })
+                        }
+                      >
+                        {t('common:cancel')}
+                      </Button>
+                    )}
+                    {(job.status === 'cancelled' || job.status === 'failed') &&
+                      job.processed < job.total && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() =>
+                            void act(async () => {
+                              await client.retry(resource.id, job.id)
+                              await cache.cancelQueries({ queryKey: jobsKey, exact: true })
+                              await jobs.refetch()
+                            })
+                          }
+                        >
+                          {t('bulkEdit:resume')}
+                        </Button>
+                      )}
+                    {!active(job) && (
                       <Button
                         type="button"
                         variant="outline"
@@ -269,60 +299,44 @@ export function BulkEditDialog({
                         disabled={busy}
                         onClick={() =>
                           void act(async () => {
-                            await client.retry(resource.id, job.id)
-                            await cache.cancelQueries({ queryKey: jobsKey, exact: true })
-                            await jobs.refetch()
+                            const report = await client.report(resource.id, job.id)
+                            const rows = [
+                              [t('bulkEdit:record'), t('transfer:status')],
+                              ...report.rows.map((row) => [
+                                row.id,
+                                t(`bulkEdit:outcome.${row.outcome}`),
+                              ]),
+                            ]
+                            downloadText(
+                              exportFilename(
+                                `${resource.id}-bulk-edit`,
+                                'csv',
+                                new Date(job.createdAt),
+                              ),
+                              'text/csv',
+                              rows.map((row) => row.map(exportCsvCell).join(',')).join('\r\n'),
+                            )
                           })
                         }
                       >
-                        {t('bulkEdit:resume')}
+                        <Download data-icon="inline-start" />
+                        {t('transfer:downloadReport')}
                       </Button>
                     )}
-                  {!active(job) && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void act(async () => {
-                          const report = await client.report(resource.id, job.id)
-                          const rows = [
-                            [t('bulkEdit:record'), t('transfer:status')],
-                            ...report.rows.map((row) => [
-                              row.id,
-                              t(`bulkEdit:outcome.${row.outcome}`),
-                            ]),
-                          ]
-                          downloadText(
-                            exportFilename(
-                              `${resource.id}-bulk-edit`,
-                              'csv',
-                              new Date(job.createdAt),
-                            ),
-                            'text/csv',
-                            rows.map((row) => row.map(exportCsvCell).join(',')).join('\r\n'),
-                          )
-                        })
-                      }
-                    >
-                      <Download data-icon="inline-start" />
-                      {t('transfer:downloadReport')}
-                    </Button>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
         )}
       </div>
-      <DialogFooter>
+      <DialogFooter className="flex-row flex-wrap justify-end border-t border-border pt-3">
         <Button type="button" variant="ghost" onClick={onClose}>
           {t('common:close')}
         </Button>
         <Button
           type="button"
-          variant="outline"
+          variant={preview ? 'outline' : 'default'}
           disabled={busy || !ready}
           onClick={() =>
             void act(async () => {

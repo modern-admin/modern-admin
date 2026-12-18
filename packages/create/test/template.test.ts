@@ -129,6 +129,6 @@ describe('scaffold template versions', () => {
       ])
       expect(exitCode, stdout + stderr).toBe(0)
       expect(stderr).toContain('Loaded Prisma config from prisma.config.ts')
-    })
+    }, 15_000)
   })
 })

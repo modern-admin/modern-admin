@@ -64,6 +64,7 @@ import {
   type RealtimeEvent,
 } from './ports'
 import { setActiveFeatureFlags } from './feature-flags.js'
+import { Filter } from './filter/filter.js'
 import { bindRelationFilterScope } from './filter/resolve-relations.js'
 
 const sharedReadActions = new Set(['list', 'show', 'search', 'values'])
@@ -510,6 +511,7 @@ export class ModernAdmin {
         const path = property.path()
         const value = params[path]
         const reference = property.reference()
+        const fields = property.property.referenceFields()
         if (
           !reference ||
           !property.property.isStored() ||
@@ -520,8 +522,11 @@ export class ModernAdmin {
           continue
         if (
           (typeof value === 'string' || typeof value === 'number') &&
+          (!fields || fields.length === 1) &&
           this.canExposeReference(resource, reference) &&
-          (await this.loadReferences(reference, [String(value)], principal)).has(String(value))
+          (await this.loadReferences(reference, [String(value)], principal, fields?.[0])).has(
+            String(value),
+          )
         )
           continue
         throw new ValidationError({
@@ -536,32 +541,43 @@ export class ModernAdmin {
     id: string,
     ids: string[],
     principal?: CurrentAdmin,
+    referenceField?: string,
   ): Promise<Map<string, BaseRecord>> {
     const resource = this.resourceForPrincipal(id, principal)
     const result = new Map<string, BaseRecord>()
     if (!ids.length) return result
     const tenant = this.tenantContext(principal)
-    if (!tenant) {
-      for (const record of await resource.findMany(ids)) result.set(record.id(), record)
+    const show = tenant && resource.decorate().getAction('show')
+    if (tenant && (!show || (await this.resolvePrincipalGate(principal))(id, 'show') !== null))
       return result
-    }
-    const show = resource.decorate().getAction('show')
-    const gate = await this.resolvePrincipalGate(principal)
-    if (!show || gate(id, 'show') !== null) return result
-    const records = await resource.findMany(ids)
-    const allowed = await this.accessiblePropertyPaths(resource, principal)
-    const context = {
-      admin: this,
-      resource,
-      action: show.toDescriptor(),
-      cache: this.cache,
-      cacheRuntime: this.cacheRuntime,
-      currentAdmin: principal,
-      tenant,
-    }
+    const field = referenceField ? resource.property(referenceField) : undefined
+    if (referenceField && (!field?.isStored() || field.isArray())) return result
+    const allowed = show && (await this.accessiblePropertyPaths(resource, principal))
+    if (allowed && field && !field.isId() && !allowed.has(field.path())) return result
+    const records =
+      field && !field.isId()
+        ? await resource.find(
+            new Filter({ [field.path()]: { operator: 'in', values: ids } }, resource),
+            { limit: ids.length },
+          )
+        : await resource.findMany(ids)
     for (const record of records) {
-      if (!(await show.isAccessible({ ...context, record }))) continue
-      result.set(record.id(), resource.build(filterParamsByPropertyPaths(record.params, allowed)))
+      const key = field && !field.isId() ? record.get(field.path()) : record.id()
+      if (key == null) continue
+      if (show && allowed) {
+        const accessible = await show.isAccessible({
+          admin: this,
+          resource,
+          action: show.toDescriptor(),
+          cache: this.cache,
+          cacheRuntime: this.cacheRuntime,
+          currentAdmin: principal,
+          tenant,
+          record,
+        })
+        if (!accessible) continue
+        result.set(String(key), resource.build(filterParamsByPropertyPaths(record.params, allowed)))
+      } else result.set(String(key), record)
     }
     return result
   }
@@ -1207,6 +1223,7 @@ export class ModernAdmin {
                 history: this.options.features?.history ?? false,
                 auditLog: this.options.features?.auditLog ?? false,
                 bulkEditResources: this.options.features?.bulkEditResources,
+                aiAssistant: this.options.features?.aiAssistant,
                 webhooks: this.options.features?.webhooks ?? false,
               }
             : this.options.features,

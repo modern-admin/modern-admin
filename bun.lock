@@ -225,6 +225,7 @@
         "modern-admin": "./src/cli.ts",
       },
       "dependencies": {
+        "@modern-admin/i18n": "workspace:*",
         "@modern-admin/system-drizzle": "workspace:^",
         "@modern-admin/system-prisma": "workspace:^",
       },
@@ -232,6 +233,19 @@
         "@modern-admin/tsconfig": "workspace:*",
         "@types/bun": "1.4.5",
         "prisma": "7.10.1",
+        "typescript": "7.0.2",
+      },
+    },
+    "packages/documents": {
+      "name": "@modern-admin/documents",
+      "version": "0.16.1",
+      "dependencies": {
+        "@modern-admin/core": "workspace:^",
+        "marked": "18.4.2",
+      },
+      "devDependencies": {
+        "@modern-admin/tsconfig": "workspace:*",
+        "@types/bun": "1.4.5",
         "typescript": "7.0.2",
       },
     },
@@ -252,7 +266,7 @@
       "version": "0.16.1",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
-        "@modern-admin/feature-upload": "workspace:^",
+        "@modern-admin/feature-upload": "workspace:*",
         "zod": "4.6.7",
       },
       "devDependencies": {
@@ -459,6 +473,7 @@
         "@a2ui/web_core": "0.18.0",
         "@hookform/resolvers": "7.0.16",
         "@modern-admin/core": "workspace:^",
+        "@modern-admin/documents": "workspace:^",
         "@modern-admin/i18n": "workspace:^",
         "@modern-admin/ui": "workspace:^",
         "@tanstack/react-query": "5.108.7",
@@ -816,6 +831,8 @@
     "@modern-admin/core": ["@modern-admin/core@workspace:packages/core"],
 
     "@modern-admin/create": ["@modern-admin/create@workspace:packages/create"],
+
+    "@modern-admin/documents": ["@modern-admin/documents@workspace:packages/documents"],
 
     "@modern-admin/feature-history": ["@modern-admin/feature-history@workspace:packages/feature-history"],
 
@@ -1781,7 +1798,7 @@
 
     "markdown-it-task-lists": ["markdown-it-task-lists@2.1.1", "", {}, "sha512-TxFAc76Jnhb2OUu+n3yz9RMu4CwGfaT788br6HhEDlvWfdeJcLUsxk1Hgw2yJio0OXsxv7pyIPmvECY7bMbluA=="],
 
-    "marked": ["marked@18.4.1", "", { "bin": { "marked": "bin/marked.js" } }, "sha512-t0LCLuEv9HH38OZDnLhwUQZ/bwCeg0tK8eY3ssZHKEtiYW0nS5CKWqwETSt/pP6OC46Zwa26S1m5bwbjKTJgPA=="],
+    "marked": ["marked@18.4.2", "", { "bin": { "marked": "bin/marked.js" } }, "sha512-EHujIgGWudiac7qfNcbxZNaxyQej0dGsZhcxGzbnO4HeqaAntrvOnVE5RGrDRMMLjnmooblSINei/xD05Ma0wQ=="],
 
     "math-intrinsics": ["math-intrinsics@1.1.0", "", {}, "sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g=="],
 
@@ -2170,6 +2187,8 @@
     "@a2ui/react/zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
 
     "@a2ui/web_core/zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
+
+    "@modern-admin/ui/marked": ["marked@18.4.1", "", { "bin": { "marked": "bin/marked.js" } }, "sha512-t0LCLuEv9HH38OZDnLhwUQZ/bwCeg0tK8eY3ssZHKEtiYW0nS5CKWqwETSt/pP6OC46Zwa26S1m5bwbjKTJgPA=="],
 
     "@nestjs/common/tslib": ["tslib@2.9.1", "", {}, "sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA=="],
 

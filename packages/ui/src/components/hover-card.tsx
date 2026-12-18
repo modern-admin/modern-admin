@@ -1,7 +1,7 @@
 import * as React from 'react'
 import * as HoverCardPrimitive from '@radix-ui/react-hover-card'
 import { cn } from '../lib/utils.js'
-import { usePortalContainer, useViewportCollisionPadding } from '../lib/floating-layer.js'
+import { useViewportCollisionPadding } from '../lib/floating-layer.js'
 
 /**
  * Rich preview on hover/focus (e.g. a referenced record next to its link).
@@ -21,8 +21,7 @@ export const HoverCardTrigger = HoverCardPrimitive.Trigger
 export interface HoverCardContentProps extends React.ComponentProps<
   typeof HoverCardPrimitive.Content
 > {
-  /** Override the portal target. Defaults to the enclosing Dialog/Sheet
-   *  content or `document.body`. */
+  /** Override the portal target. Defaults to `document.body`. */
   container?: HTMLElement | null
 }
 
@@ -34,10 +33,9 @@ export function HoverCardContent({
   container,
   ...props
 }: HoverCardContentProps): React.ReactElement {
-  const portalContainer = usePortalContainer()
   const viewportPadding = useViewportCollisionPadding()
   return (
-    <HoverCardPrimitive.Portal container={container ?? portalContainer}>
+    <HoverCardPrimitive.Portal container={container}>
       <HoverCardPrimitive.Content
         data-slot="hover-card-content"
         align={align}

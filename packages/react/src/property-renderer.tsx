@@ -216,13 +216,8 @@ function ShowText({ children }: { children: React.ReactNode }): React.ReactEleme
 function ListCellText({ children }: { children: React.ReactNode }): React.ReactElement {
   return (
     <span
-      className="max-w-full overflow-hidden break-words text-foreground"
-      style={{
-        display: '-webkit-box',
-        WebkitBoxOrient: 'vertical',
-        WebkitLineClamp: 5,
-        whiteSpace: 'pre-wrap',
-      }}
+      className="line-clamp-2 max-w-full wrap-anywhere whitespace-pre-wrap text-foreground"
+      title={typeof children === 'string' ? children : undefined}
     >
       {children}
     </span>

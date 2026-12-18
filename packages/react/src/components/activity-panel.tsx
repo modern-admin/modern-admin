@@ -18,6 +18,10 @@ import {
   EmptyHeader,
   EmptyTitle,
   Progress,
+  SheetClose,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
   Spinner,
   Tabs,
   TabsContent,
@@ -32,25 +36,27 @@ import { useFeatures, useResources } from '../hooks.js'
 import { useI18n } from '../i18n.js'
 import { useDialogs } from '../dialogs.js'
 import { downloadBlob, exportFilename } from '../export.js'
-import { Link, useNavigate, useRoute, type ActivityTab } from '../router.js'
-import { AnalyticsAlertsPanel } from './analytics-alerts-panel.js'
+import { Link, type ActivityTab } from '../router.js'
+import { AnalyticsAlertsPanel } from '../pages/analytics-alerts-panel.js'
 
 function active(job: ActivityJob) {
   return job.status === 'queued' || job.status === 'running'
 }
 
-export function ActivityPage() {
+export function ActivityPanel({
+  tab: requestedTab,
+  jobId,
+  select,
+}: {
+  tab: ActivityTab
+  jobId?: string
+  select: (tab: ActivityTab, jobId?: string) => void
+}) {
   const { t } = useI18n()
   const dialogs = useDialogs()
   const client = useAdminClient()
-  const route = useRoute()
-  const navigate = useNavigate()
   const { analyticsAlerts } = useFeatures()
-  const tab =
-    route.name === 'activity' && route.tab && (route.tab !== 'alerts' || analyticsAlerts)
-      ? route.tab
-      : 'notifications'
-  const jobId = route.name === 'activity' ? route.jobId : undefined
+  const tab = requestedTab === 'alerts' && !analyticsAlerts ? 'notifications' : requestedTab
   const activity = useActivity({ refreshOnMount: true, liveJobs: tab === 'jobs' })
   const [unreadOnly, setUnreadOnly] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
@@ -65,7 +71,6 @@ export function ActivityPage() {
       )[0])
     : undefined
   const jobs = jobId ? (selectedJob ? [selectedJob] : []) : recentJobs
-  const select = (next: ActivityTab) => navigate({ name: 'activity', tab: next })
 
   async function act(action: () => Promise<unknown>) {
     setBusy(true)
@@ -107,14 +112,18 @@ export function ActivityPage() {
     })
   }
 
-  if (!activity.supported) return <ActivityEmpty>{t('activity:unavailable')}</ActivityEmpty>
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">{t('activity:title')}</h1>
+    <SheetContent
+      side="right"
+      hideCloseButton
+      aria-describedby={undefined}
+      className="flex h-dvh w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
+    >
+      <SheetHeader className="flex-row items-center gap-1 px-4 py-3 text-start sm:px-5">
+        <SheetTitle className="me-auto">{t('activity:title')}</SheetTitle>
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="icon"
           aria-label={t('common:refresh')}
           disabled={activity.isFetching}
@@ -122,103 +131,118 @@ export function ActivityPage() {
         >
           <RefreshCw />
         </Button>
-      </div>
-      {(error || activity.isError || activity.data?.partial) && (
-        <Alert variant="destructive">
-          <AlertDescription>
-            {t(error ? 'activity:operationError' : 'activity:loadError')}
-          </AlertDescription>
-        </Alert>
-      )}
-      <Tabs value={tab} onValueChange={(value) => select(value as ActivityTab)}>
-        <TabsList className="h-auto max-w-full flex-wrap justify-start">
+        <SheetClose asChild>
+          <Button type="button" variant="ghost" size="icon" aria-label={t('common:close')}>
+            <X />
+          </Button>
+        </SheetClose>
+      </SheetHeader>
+      <Tabs
+        value={tab}
+        onValueChange={(value) => select(value as ActivityTab)}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        <TabsList className="shrink-0 px-3 sm:px-4" aria-label={t('activity:title')}>
           <TabsTrigger value="notifications">{t('activity:notifications')}</TabsTrigger>
           <TabsTrigger value="jobs">{t('activity:jobs')}</TabsTrigger>
           {analyticsAlerts && <TabsTrigger value="alerts">{t('activity:alerts')}</TabsTrigger>}
         </TabsList>
-        <TabsContent value="notifications" className="flex flex-col gap-3">
-          {activity.isPending ? (
-            <Spinner aria-label={t('common:loading')} />
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={unreadOnly}
-                    onCheckedChange={(checked) => setUnreadOnly(checked === true)}
+        <div
+          key={jobId ?? tab}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-5"
+        >
+          {(error || activity.isError || activity.data?.partial) && (
+            <Alert variant="destructive" className="mt-3">
+              <AlertDescription>
+                {t(error ? 'activity:operationError' : 'activity:loadError')}
+              </AlertDescription>
+            </Alert>
+          )}
+          <TabsContent value="notifications" className="flex flex-col gap-3">
+            {activity.isPending ? (
+              <Spinner aria-label={t('common:loading')} />
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={unreadOnly}
+                      onCheckedChange={(checked) => setUnreadOnly(checked === true)}
+                    />
+                    {t('activity:unreadOnly')}
+                  </label>
+                  {activity.data?.canMarkRead && client.markActivityRead && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || !unread.length}
+                      onClick={() => void mark(unread)}
+                    >
+                      {t('activity:markAllRead')}
+                    </Button>
+                  )}
+                </div>
+                {(unreadOnly ? unread : notifications).map((item) => (
+                  <NotificationItem
+                    key={item.id}
+                    item={item}
+                    openJob={(id) => select('jobs', id)}
+                    markRead={
+                      activity.data?.canMarkRead && client.markActivityRead
+                        ? () => void mark([item])
+                        : undefined
+                    }
+                    busy={busy}
                   />
-                  {t('activity:unreadOnly')}
-                </label>
-                {activity.data?.canMarkRead && client.markActivityRead && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy || !unread.length}
-                    onClick={() => void mark(unread)}
-                  >
-                    {t('activity:markAllRead')}
-                  </Button>
+                ))}
+                {!(unreadOnly ? unread : notifications).length && (
+                  <ActivityEmpty>{t('activity:noNotifications')}</ActivityEmpty>
                 )}
-              </div>
-              {(unreadOnly ? unread : notifications).map((item) => (
-                <NotificationItem
-                  key={item.id}
-                  item={item}
-                  markRead={
-                    activity.data?.canMarkRead && client.markActivityRead
-                      ? () => void mark([item])
-                      : undefined
-                  }
-                  busy={busy}
-                />
-              ))}
-              {!(unreadOnly ? unread : notifications).length && (
-                <ActivityEmpty>{t('activity:noNotifications')}</ActivityEmpty>
-              )}
-            </>
-          )}
-        </TabsContent>
-        <TabsContent value="jobs" className="flex flex-col gap-3">
-          {jobId && (
-            <Button
-              type="button"
-              className="self-start"
-              variant="outline"
-              onClick={() => select('jobs')}
-            >
-              {t('activity:allJobs')}
-            </Button>
-          )}
-          {activity.isPending ? (
-            <Spinner aria-label={t('common:loading')} />
-          ) : jobs.length ? (
-            jobs.map((job) => (
-              <JobItem
-                key={job.id}
-                job={job}
-                busy={busy}
-                cancel={() => void cancel(job)}
-                retry={() => void retry(job)}
-                download={(format, id, resourceId, at) =>
-                  void act(async () => {
-                    const blob = await client.downloadExport!(resourceId, id)
-                    downloadBlob(exportFilename(resourceId, format, new Date(at)), blob)
-                  })
-                }
-              />
-            ))
-          ) : (
-            <ActivityEmpty>{t('activity:noJobs')}</ActivityEmpty>
-          )}
-        </TabsContent>
-        {analyticsAlerts && (
-          <TabsContent value="alerts">
-            <AnalyticsAlertsPanel />
+              </>
+            )}
           </TabsContent>
-        )}
+          <TabsContent value="jobs" className="flex flex-col gap-3">
+            {jobId && (
+              <Button
+                type="button"
+                className="self-start"
+                variant="outline"
+                onClick={() => select('jobs')}
+              >
+                {t('activity:allJobs')}
+              </Button>
+            )}
+            {activity.isPending ? (
+              <Spinner aria-label={t('common:loading')} />
+            ) : jobs.length ? (
+              jobs.map((job) => (
+                <JobItem
+                  key={job.id}
+                  job={job}
+                  busy={busy}
+                  cancel={() => void cancel(job)}
+                  retry={() => void retry(job)}
+                  download={(format, id, resourceId, at) =>
+                    void act(async () => {
+                      const blob = await client.downloadExport!(resourceId, id)
+                      downloadBlob(exportFilename(resourceId, format, new Date(at)), blob)
+                    })
+                  }
+                />
+              ))
+            ) : (
+              <ActivityEmpty>{t('activity:noJobs')}</ActivityEmpty>
+            )}
+          </TabsContent>
+          {analyticsAlerts && (
+            <TabsContent value="alerts">
+              <AnalyticsAlertsPanel />
+            </TabsContent>
+          )}
+        </div>
       </Tabs>
-    </div>
+    </SheetContent>
   )
 }
 
@@ -247,19 +271,21 @@ function useActivityLabels() {
 
 function NotificationItem({
   item,
+  openJob,
   markRead,
   busy,
 }: {
   item: ActivityNotification
+  openJob: (id: string) => void
   markRead?: () => void
   busy: boolean
 }) {
   const { t, jobName, resourceName, date } = useActivityLabels()
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="text-base">
+          <CardTitle className="text-base wrap-anywhere">
             {item.kind === 'job'
               ? jobName(item.job)
               : item.metric.title || resourceName(item.metric.resourceId)}
@@ -267,7 +293,7 @@ function NotificationItem({
           {!item.read && <Badge>{t('activity:unread')}</Badge>}
         </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2">
+      <CardContent className="flex flex-col gap-2 text-sm sm:p-4">
         <p className="text-sm text-muted-foreground">{date(item.at)}</p>
         <p>
           {item.kind === 'job'
@@ -280,7 +306,21 @@ function NotificationItem({
         <div className="flex flex-wrap gap-2">
           {item.kind === 'job' && (
             <Button asChild size="sm" variant="outline">
-              <Link to={{ name: 'activity', tab: 'jobs', jobId: item.job.id }}>
+              <Link
+                to={{ name: 'activity', tab: 'jobs', jobId: item.job.id }}
+                onClick={(event) => {
+                  if (
+                    event.button ||
+                    event.metaKey ||
+                    event.ctrlKey ||
+                    event.shiftKey ||
+                    event.altKey
+                  )
+                    return
+                  event.preventDefault()
+                  openJob(item.job.id)
+                }}
+              >
                 {t('activity:openJob')}
               </Link>
             </Button>
@@ -349,13 +389,13 @@ function JobItem({
     job.status === 'cancelling' ? t('bulkEdit:cancelling') : t(`transfer:job.${job.status}`)
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="text-base">{jobName(job)}</CardTitle>
+          <CardTitle className="text-base wrap-anywhere">{jobName(job)}</CardTitle>
           <Badge variant={job.status === 'failed' ? 'destructive' : 'secondary'}>{status}</Badge>
         </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2">
+      <CardContent className="flex flex-col gap-2 sm:p-4">
         <p className="text-sm text-muted-foreground">
           {date(job.createdAt)} · <span className="break-all font-mono">{job.id}</span>
         </p>

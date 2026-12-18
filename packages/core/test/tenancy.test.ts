@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { ModernAdmin } from '../src/modern-admin.js'
 import { BaseProperty } from '../src/adapters/base-property.js'
-import { ForbiddenError } from '../src/errors'
-import type { ActionContext, ListActionResponse } from '../src/actions'
+import { ForbiddenError, ValidationError } from '../src/errors'
+import type { ActionContext, ListActionResponse, RecordActionResponse } from '../src/actions'
+import type { FindOptions, ParamsType } from '../src/adapters/types.js'
+import type { Filter } from '../src/filter/filter.js'
 import type { TenantOptions } from '../src/tenancy.js'
 import { FakeResource } from './_helpers/fake-adapter.js'
 
@@ -104,6 +106,24 @@ describe('opt-in organization boundaries', () => {
         singles++
         return super.findOne(id)
       }
+      override async find(filter: Filter, options: FindOptions) {
+        const emails = filter.get('email')
+        if (emails?.operator !== 'in' || !Array.isArray(emails.value))
+          return super.find(filter, options)
+        const values = emails.value
+        const owner = this.ownerPredicate()!
+        const records = await super.find(filter, {})
+        return records
+          .filter(
+            (row) =>
+              row.get(owner.field) === owner.tenantId && values.includes(String(row.get('email'))),
+          )
+          .slice(0, options.limit)
+      }
+
+      override async create(params: ParamsType) {
+        return super.create(await this.tenantWrite(params, true))
+      }
     }
     const id = new BaseProperty({ path: 'id', isId: true })
     const owner = new BaseProperty({ path: 'owner' })
@@ -113,18 +133,29 @@ describe('opt-in organization boundaries', () => {
         id,
         owner,
         new BaseProperty({ path: 'name' }),
+        new BaseProperty({ path: 'email' }),
         new BaseProperty({ path: 'secret' }),
       ],
       rows: ['visible', 'denied', 'foreign'].map((name) => ({
         id: name,
         owner: name === 'foreign' ? 'beta' : 'alpha',
         name,
+        email: `${name}@example.test`,
         secret: 'private',
       })),
     })
     const posts = new Authors({
       name: 'posts',
-      properties: [id, owner, new BaseProperty({ path: 'author', reference: 'authors' })],
+      properties: [
+        id,
+        owner,
+        new BaseProperty({ path: 'author', reference: 'authors' }),
+        new BaseProperty({
+          path: 'authorEmail',
+          reference: 'authors',
+          referenceFields: ['email'],
+        }),
+      ],
       rows: ['visible', 'visible', 'denied', 'foreign'].map((author, index) => ({
         id: String(index),
         owner: 'alpha',
@@ -167,5 +198,19 @@ describe('opt-in organization boundaries', () => {
       expect(row.populated).toEqual({})
       expect(row.params).not.toHaveProperty('author')
     }
+    const createPost = (authorEmail: string) =>
+      admin.invoke<RecordActionResponse>(
+        {
+          method: 'post',
+          params: { resourceId: 'posts', action: 'new' },
+          payload: { authorEmail },
+        },
+        principal,
+      )
+    expect((await createPost('visible@example.test')).record.params.authorEmail).toBe(
+      'visible@example.test',
+    )
+    await expect(createPost('denied@example.test')).rejects.toBeInstanceOf(ValidationError)
+    await expect(createPost('foreign@example.test')).rejects.toBeInstanceOf(ValidationError)
   })
 })

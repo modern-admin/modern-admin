@@ -58,6 +58,7 @@
     "@a2ui/web_core": "0.18.0",
     "@hookform/resolvers": "7.0.16",
     "@modern-admin/core": "workspace:^",
+    "@modern-admin/documents": "workspace:^",
     "@modern-admin/i18n": "workspace:^",
     "@modern-admin/ui": "workspace:^",
     "@tanstack/react-query": "5.108.7",

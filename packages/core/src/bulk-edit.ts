@@ -16,6 +16,7 @@ export interface BulkEditPreview {
   expiresAt: number
   samples: Array<{
     id: string
+    title?: string
     changes: Array<{ field: string; before: BulkEditValue; after: BulkEditValue }>
   }>
 }

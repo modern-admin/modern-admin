@@ -61,6 +61,7 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@modern-admin/i18n": "workspace:*",
     "@modern-admin/system-prisma": "workspace:^",
     "@modern-admin/system-drizzle": "workspace:^"
   },

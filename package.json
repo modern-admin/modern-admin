@@ -19,6 +19,8 @@
     "dev:start": "scripts/dev.sh start",
     "dev:stop": "scripts/dev.sh stop",
     "demo:start": "bash scripts/demo.sh start",
+    "demo:seed": "bash scripts/demo.sh seed",
+    "demo:doctor": "bash scripts/demo.sh doctor",
     "demo:status": "bash scripts/demo.sh status",
     "demo:stop": "bash scripts/demo.sh stop",
     "dev:restart": "scripts/dev.sh restart",

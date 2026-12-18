@@ -25,6 +25,9 @@ export const resourceViewsZ = z.strictObject({
         .optional(),
       /** Enable changing the grouping property through the normal edit action. */
       allowMove: z.boolean().optional(),
+      /** Optional stored text fields displayed on each card. */
+      cardTitle: z.string().min(1).optional(),
+      cardSubtitle: z.string().min(1).optional(),
     })
     .optional(),
   calendar: z

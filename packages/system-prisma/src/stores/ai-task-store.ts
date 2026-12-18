@@ -64,6 +64,53 @@ export class PrismaAiTaskStore implements IAiTaskStore {
   }
 
   async list(filter: Parameters<IAiTaskStore['list']>[0] = {}): Promise<AiTask[]> {
+    const rows = await this.taskDelegate.findMany({
+      where: this.listWhere(filter),
+      orderBy: { createdAt: 'desc' },
+      ...(filter.limit !== undefined ? { take: filter.limit } : {}),
+    })
+    return rows.map(rowToTask)
+  }
+
+  async listByInput(
+    input: Readonly<Record<string, string>>,
+    filter: Parameters<IAiTaskStore['list']>[0] = {},
+  ): Promise<AiTask[]> {
+    const fields = Object.entries(input)
+    const where = this.listWhere(filter)
+    const orderBy = [{ createdAt: 'desc' }, { id: 'desc' }]
+    const pageSize = 100
+    const limit = filter.limit ?? Infinity
+    const result: AiTask[] = []
+    let cursor: string | undefined
+    // JSON path filtering differs by Prisma provider. Scan inputs in bounded
+    // pages and load the potentially large outputs only for matching tasks.
+    while (result.length < limit) {
+      const page = await this.taskDelegate.findMany({
+        where,
+        orderBy,
+        select: { id: true, input: true },
+        take: pageSize,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      })
+      const ids = page
+        .filter(({ input }) => {
+          const data = input as Record<string, unknown> | null
+          return fields.every(([field, value]) => data?.[field] === value)
+        })
+        .slice(0, limit - result.length)
+        .map((row) => row.id)
+      if (ids.length) {
+        const rows = await this.taskDelegate.findMany({ where: { id: { in: ids } }, orderBy })
+        result.push(...rows.map(rowToTask))
+      }
+      if (page.length < pageSize) break
+      cursor = page.at(-1)!.id
+    }
+    return result
+  }
+
+  private listWhere(filter: NonNullable<Parameters<IAiTaskStore['list']>[0]>) {
     const where: Record<string, unknown> = {}
     if (filter.kind) where['kind'] = filter.kind
     if (filter.idempotencyKey) where['idempotencyKey'] = filter.idempotencyKey
@@ -74,12 +121,7 @@ export class PrismaAiTaskStore implements IAiTaskStore {
     if (filter.userId) where['userId'] = filter.userId
     if (filter.resourceId) where['resourceId'] = filter.resourceId
     if (filter.createdAfter) where['createdAt'] = { gte: new Date(filter.createdAfter) }
-    const rows = await this.taskDelegate.findMany({
-      where,
-      orderBy: { createdAt: 'desc' },
-      ...(filter.limit !== undefined ? { take: filter.limit } : {}),
-    })
-    return rows.map(rowToTask)
+    return where
   }
 
   async updateStatus(

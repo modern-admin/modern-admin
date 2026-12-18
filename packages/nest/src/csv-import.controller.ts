@@ -19,6 +19,7 @@ import {
   CsvParseError,
   Filter,
   ForbiddenError,
+  RecordConflictError,
   ValidationError,
   buildPropertySchema,
   evaluateShowWhen,
@@ -272,6 +273,7 @@ export class CsvImportController {
           },
           method: existing ? 'patch' : 'post',
           payload,
+          expectedVersion: existing?.toJSON().version,
           meta: { source: 'csv-import' },
         }
         if (!apply) {
@@ -292,6 +294,7 @@ export class CsvImportController {
         }
       } catch (error) {
         if (error instanceof ForbiddenError) fail(issue('rowUnavailable'))
+        else if (error instanceof RecordConflictError) fail(issue('rowChanged'))
         else if (error instanceof ValidationError) {
           const details = Object.entries(error.propertyErrors).filter(([field]) =>
             allowed.has(field),

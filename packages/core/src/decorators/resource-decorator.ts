@@ -346,7 +346,15 @@ export class ResourceDecorator {
         this.getPropertyByKey(kanban.groupBy)
           ?.availableValues()
           ?.map(({ value }) => ({ value }))
-      if (columns?.length && columns.length <= 16) result.kanban = { ...kanban, columns }
+      const { cardTitle, cardSubtitle, ...settings } = kanban
+      if (columns?.length && columns.length <= 16) {
+        result.kanban = {
+          ...settings,
+          columns,
+          ...(cardTitle && stored(cardTitle) ? { cardTitle } : {}),
+          ...(cardSubtitle && stored(cardSubtitle) ? { cardSubtitle } : {}),
+        }
+      }
     }
     if (calendar) {
       const type = stored(calendar.dateProperty)?.type()

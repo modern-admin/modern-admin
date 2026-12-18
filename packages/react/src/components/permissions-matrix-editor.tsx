@@ -176,7 +176,8 @@ function MatrixDialog({
           {t(review ? 'permissions:reviewHint' : 'permissions:wildcardHint')}
         </DialogDescription>
       </DialogHeader>
-      <div className="flex min-h-0 min-w-0 flex-col gap-4 overflow-auto">
+      {/* Keep focus rings inside the scrollable area and align its contents with the header. */}
+      <div className="-m-1 flex min-h-0 min-w-0 flex-col gap-4 overflow-auto p-1">
         {catalog.isPending && <p role="status">{t('common:loading')}</p>}
         {catalog.isError && <p role="alert">{t('permissions:error')}</p>}
         {catalog.isSuccess && !review && (

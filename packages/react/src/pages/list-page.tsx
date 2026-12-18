@@ -79,6 +79,8 @@ import {
   TableHead,
   TableHeader,
   TableRow,
+  ToggleGroup,
+  ToggleGroupItem,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -89,6 +91,9 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  CalendarDays,
+  Columns3,
+  Table2,
   Download,
   Eye,
   Inbox,
@@ -1177,28 +1182,31 @@ export function ResourceListPage({
   const showExport =
     f.export && presentation !== 'calendar' && (showListControls || adminFeatures.backgroundExport)
 
-  const hasToolbarActions =
-    canOpenTrash ||
+  const hasResourceActions =
     canImport ||
-    Boolean(kanban || calendar) ||
     (canBulkEdit && !alternate) ||
     showExport ||
-    f.refresh ||
-    Boolean(savedViewsMenu) ||
     showCustomResourceActions ||
-    (showListControls && (f.filters || f.columns || f.create))
-  const hasHeader =
-    f.title || hasToolbarActions || (showListControls && visible.some((p) => p.isSortable))
+    (showListControls && f.create)
+  const showSort =
+    presentation !== 'calendar' &&
+    showListControls &&
+    visible.some((property) => property.isSortable)
+  const hasViewControls =
+    Boolean(kanban || calendar || savedViewsMenu) ||
+    canOpenTrash ||
+    f.refresh ||
+    showSort ||
+    (showListControls && (f.filters || (!alternate && f.columns)))
+  const hasTitleRow = f.title || hasResourceActions
+  const hasHeader = hasTitleRow || hasViewControls
 
   // CardHeader/Content add their own padding. When `card: false` we're embedded
   // inside another container that already provides spacing, so use a bare div
   // wrapper to avoid compounding paddings.
   const HeaderEl = f.card ? CardHeader : 'div'
   const ContentEl = f.card ? CardContent : 'div'
-  const headerCls = cn(
-    'flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4',
-    !f.card && 'mb-3',
-  )
+  const headerCls = cn('flex min-w-0 flex-col gap-3', f.card ? 'sm:px-6 sm:py-4' : 'mb-3')
 
   const inner = (
     <>
@@ -1219,56 +1227,166 @@ export function ResourceListPage({
       )}
       {hasHeader && (
         <HeaderEl className={headerCls}>
-          {f.title ? <CardTitle>{resource.name}</CardTitle> : <span />}
-          {hasToolbarActions && (
-            <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
-              {f.refresh && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void refreshRecords()}
-                      disabled={records.isFetching}
-                      aria-label={t('common:refresh')}
-                    >
-                      <RefreshCw
-                        className={records.isFetching ? 'size-4 animate-spin' : 'size-4'}
-                      />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent className="flex items-center gap-1.5">
-                    <span>{t('common:refresh')}</span>
-                    <Kbd>R</Kbd>
-                  </TooltipContent>
-                </Tooltip>
+          {hasTitleRow && (
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+              {f.title && (
+                <CardTitle className="min-w-0 truncate text-xl">{resource.name}</CardTitle>
               )}
-              {savedViewsMenu}
-              {canOpenTrash && <RecycleBinDialog key={'trash-' + resourceId} resource={resource} />}
+              <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
+                {canBulkEdit && !alternate && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={t('bulkEdit:title')}
+                    onClick={() =>
+                      dialogs.open({
+                        className: 'w-[calc(100%-1rem)] max-w-2xl gap-3 rounded-xl p-4 sm:p-5',
+                        render: ({ close }) => (
+                          <BulkEditDialog
+                            resource={resource}
+                            filters={query.filters}
+                            selection={
+                              excluded || selectedIds.length === 0
+                                ? { mode: 'all', excludeIds: [...(excluded ?? [])] }
+                                : { mode: 'selected', ids: selectedIds }
+                            }
+                            onClose={() => close()}
+                          />
+                        ),
+                      })
+                    }
+                  >
+                    <Pencil data-icon="inline-start" />
+                    <span className="hidden sm:inline">{t('bulkEdit:title')}</span>
+                  </Button>
+                )}
+                {canImport && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={t('transfer:import')}
+                    onClick={() =>
+                      dialogs.open({
+                        className: 'w-[calc(100%-1rem)] max-w-2xl gap-3 rounded-xl p-4 sm:p-5',
+                        render: ({ close }) => (
+                          <CsvImportDialog resource={resource} onClose={() => close()} />
+                        ),
+                      })
+                    }
+                  >
+                    <Upload data-icon="inline-start" />
+                    <span className="hidden sm:inline">{t('transfer:import')}</span>
+                  </Button>
+                )}
+                {showExport && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={t('common:export')}
+                    onClick={() =>
+                      dialogs.open({
+                        className: 'w-[calc(100%-1rem)] max-w-xl gap-3 rounded-xl p-4 sm:p-5',
+                        render: ({ close }) => (
+                          <ExportDialog
+                            resourceId={resourceId}
+                            resourceLabel={resource.name}
+                            properties={visible.filter(
+                              (property) => columnVisibility[property.path] !== false,
+                            )}
+                            background={adminFeatures.backgroundExport}
+                            query={query}
+                            onClose={() => close()}
+                          />
+                        ),
+                      })
+                    }
+                  >
+                    <Download className="size-4" />
+                    <span className="hidden sm:inline">{t('common:export')}</span>
+                  </Button>
+                )}
+                {showCustomResourceActions && (
+                  <ActionMenu
+                    actions={customResourceActions}
+                    onAction={async (action) => {
+                      if (hasActionComponent(action)) {
+                        openActionComponent(action)
+                        return
+                      }
+                      if (!(await confirmGuard(action, dialogs))) return
+                      invokeResource.mutate(
+                        { actionName: action.name },
+                        {
+                          onSuccess: (res) => showActionNotice(notify, res.notice),
+                          onError: (err) => notify.error({ message: err.message }),
+                        },
+                      )
+                    }}
+                    t={t}
+                    trigger={
+                      <Button variant="outline" size="sm" disabled={invokeResource.isPending}>
+                        <Zap className="size-4" />
+                        <span className="hidden sm:inline">{t('common:actions')}</span>
+                      </Button>
+                    }
+                  />
+                )}
+                {showListControls && f.create && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button size="sm" onClick={() => navigate({ name: 'new', resourceId })}>
+                        <Plus className="size-4" />
+                        <span>{t('common:new')}</span>
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="flex items-center gap-1.5">
+                      <span>{t('common:new')}</span>
+                      <Kbd>N</Kbd>
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
+            </div>
+          )}
+          {hasViewControls && (
+            <div
+              className={cn(
+                'flex min-w-0 flex-wrap items-center gap-1.5',
+                hasTitleRow && 'border-t border-border pt-3',
+              )}
+            >
               {(kanban || calendar) && (
-                <Select
+                <ToggleGroup
+                  type="single"
+                  size="sm"
                   value={presentation}
+                  aria-label={t('recordViews:layout')}
+                  className="shrink-0 flex-nowrap gap-0.5 rounded-lg border border-border bg-muted/45 p-0.5"
                   onValueChange={(value) => {
                     if (value !== 'table' && value !== 'kanban' && value !== 'calendar') return
                     clearSelection()
                     updateUrlQuery({ presentation: value, page: 1 })
                   }}
                 >
-                  <SelectTrigger aria-label={t('recordViews:layout')}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem value="table">{t('recordViews:table')}</SelectItem>
-                      {kanban && <SelectItem value="kanban">{t('recordViews:kanban')}</SelectItem>}
-                      {calendar && (
-                        <SelectItem value="calendar">{t('recordViews:calendar')}</SelectItem>
-                      )}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
+                  {(
+                    [
+                      ['table', Table2],
+                      ...(kanban ? [['kanban', Columns3] as const] : []),
+                      ...(calendar ? [['calendar', CalendarDays] as const] : []),
+                    ] as const
+                  ).map(([value, Icon]) => (
+                    <ToggleGroupItem
+                      key={value}
+                      value={value}
+                      aria-label={t(`recordViews:${value}`)}
+                      className="h-7 min-w-8 px-2 text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm"
+                    >
+                      <Icon />
+                      <span className="hidden min-[420px]:inline">{t(`recordViews:${value}`)}</span>
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
               )}
-
               {showListControls && f.filters && (
                 <FilterControl
                   showTrigger
@@ -1291,156 +1409,78 @@ export function ResourceListPage({
                   t={t}
                 />
               )}
-              {canBulkEdit && !alternate && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label={t('bulkEdit:title')}
-                  onClick={() =>
-                    dialogs.open({
-                      render: ({ close }) => (
-                        <BulkEditDialog
-                          resource={resource}
-                          filters={query.filters}
-                          selection={
-                            excluded || selectedIds.length === 0
-                              ? { mode: 'all', excludeIds: [...(excluded ?? [])] }
-                              : { mode: 'selected', ids: selectedIds }
-                          }
-                          onClose={() => close()}
-                        />
-                      ),
-                    })
-                  }
+              {showSort && (
+                <div
+                  className={cn(
+                    'flex min-w-0 items-center',
+                    presentation === 'table' && 'sm:hidden',
+                  )}
                 >
-                  <Pencil data-icon="inline-start" />
-                  <span className="hidden sm:inline">{t('bulkEdit:title')}</span>
-                </Button>
-              )}
-              {canImport && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label={t('transfer:import')}
-                  onClick={() =>
-                    dialogs.open({
-                      render: ({ close }) => (
-                        <CsvImportDialog resource={resource} onClose={() => close()} />
-                      ),
-                    })
-                  }
-                >
-                  <Upload data-icon="inline-start" />
-                  <span className="hidden sm:inline">{t('transfer:import')}</span>
-                </Button>
-              )}
-              {showExport && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-label={t('common:export')}
-                  onClick={() =>
-                    dialogs.open({
-                      render: ({ close }) => (
-                        <ExportDialog
-                          resourceId={resourceId}
-                          resourceLabel={resource.name}
-                          properties={visible.filter(
-                            (property) => columnVisibility[property.path] !== false,
-                          )}
-                          background={adminFeatures.backgroundExport}
-                          query={query}
-                          onClose={() => close()}
-                        />
-                      ),
-                    })
-                  }
-                >
-                  <Download className="size-4" />
-                  <span className="hidden sm:inline">{t('common:export')}</span>
-                </Button>
-              )}
-              {showCustomResourceActions && (
-                <ActionMenu
-                  actions={customResourceActions}
-                  onAction={async (action) => {
-                    if (hasActionComponent(action)) {
-                      openActionComponent(action)
-                      return
+                  <Select
+                    value={
+                      sorting[0] ? `${sorting[0].id}:${sorting[0].desc ? 'desc' : 'asc'}` : '_none_'
                     }
-                    if (!(await confirmGuard(action, dialogs))) return
-                    invokeResource.mutate(
-                      { actionName: action.name },
-                      {
-                        onSuccess: (res) => showActionNotice(notify, res.notice),
-                        onError: (err) => notify.error({ message: err.message }),
-                      },
-                    )
-                  }}
-                  t={t}
-                  trigger={
-                    <Button variant="outline" size="sm" disabled={invokeResource.isPending}>
-                      <Zap className="size-4" />
-                      <span className="hidden sm:inline">{t('common:actions')}</span>
-                    </Button>
-                  }
-                />
+                    onValueChange={(v) => {
+                      if (v === '_none_') {
+                        handleSortingChange([])
+                        return
+                      }
+                      const sep = v.lastIndexOf(':')
+                      handleSortingChange([
+                        { id: v.slice(0, sep), desc: v.slice(sep + 1) === 'desc' },
+                      ])
+                    }}
+                  >
+                    <SelectTrigger
+                      className="h-8 w-auto min-w-0 max-w-48"
+                      aria-label={t('common:sortBy')}
+                    >
+                      <ArrowUpDown className="size-3.5 shrink-0 text-muted-foreground" />
+                      <SelectValue placeholder={t('common:sortBy')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="_none_">{t('common:sortBy')}</SelectItem>
+                      {visible
+                        .filter((p) => p.isSortable)
+                        .flatMap((p) => [
+                          <SelectItem key={`${p.path}:asc`} value={`${p.path}:asc`}>
+                            {p.label} ↑
+                          </SelectItem>,
+                          <SelectItem key={`${p.path}:desc`} value={`${p.path}:desc`}>
+                            {p.label} ↓
+                          </SelectItem>,
+                        ])}
+                    </SelectContent>
+                  </Select>
+                </div>
               )}
-              {showListControls && f.create && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button size="sm" onClick={() => navigate({ name: 'new', resourceId })}>
-                      <Plus className="size-4" />
-                      <span className="hidden sm:inline">{t('common:new')}</span>
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent className="flex items-center gap-1.5">
-                    <span>{t('common:new')}</span>
-                    <Kbd>N</Kbd>
-                  </TooltipContent>
-                </Tooltip>
-              )}
-            </div>
-          )}
-          {/* Mobile-only sort selector — desktop uses column header clicks */}
-          {presentation !== 'calendar' && showListControls && visible.some((p) => p.isSortable) && (
-            <div
-              className={cn(
-                'flex w-full items-center gap-2',
-                presentation === 'table' && 'sm:hidden',
-              )}
-            >
-              <ArrowUpDown className="size-4 shrink-0 text-muted-foreground" />
-              <Select
-                value={
-                  sorting[0] ? `${sorting[0].id}:${sorting[0].desc ? 'desc' : 'asc'}` : '_none_'
-                }
-                onValueChange={(v) => {
-                  if (v === '_none_') {
-                    handleSortingChange([])
-                    return
-                  }
-                  const sep = v.lastIndexOf(':')
-                  handleSortingChange([{ id: v.slice(0, sep), desc: v.slice(sep + 1) === 'desc' }])
-                }}
-              >
-                <SelectTrigger className="h-8 flex-1" aria-label={t('common:sortBy')}>
-                  <SelectValue placeholder={t('common:sortBy')} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="_none_">{t('common:sortBy')}: —</SelectItem>
-                  {visible
-                    .filter((p) => p.isSortable)
-                    .flatMap((p) => [
-                      <SelectItem key={`${p.path}:asc`} value={`${p.path}:asc`}>
-                        {p.label} ↑
-                      </SelectItem>,
-                      <SelectItem key={`${p.path}:desc`} value={`${p.path}:desc`}>
-                        {p.label} ↓
-                      </SelectItem>,
-                    ])}
-                </SelectContent>
-              </Select>
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {savedViewsMenu}
+                {canOpenTrash && (
+                  <RecycleBinDialog key={'trash-' + resourceId} resource={resource} />
+                )}
+                {f.refresh && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void refreshRecords()}
+                        disabled={records.isFetching}
+                        aria-label={t('common:refresh')}
+                      >
+                        <RefreshCw
+                          className={records.isFetching ? 'size-4 animate-spin' : 'size-4'}
+                        />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent className="flex items-center gap-1.5">
+                      <span>{t('common:refresh')}</span>
+                      <Kbd>R</Kbd>
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
             </div>
           )}
         </HeaderEl>
@@ -1984,12 +2024,18 @@ function CellContent({
 }): React.ReactElement {
   if (property.isId) {
     const idText = String(value ?? '')
-    const idClassName = 'font-mono text-sm font-medium text-foreground'
-    if (!canShow) return <span className={idClassName}>{idText}</span>
+    const idClassName = 'block truncate font-mono text-xs font-medium text-foreground'
+    if (!canShow)
+      return (
+        <span className={idClassName} title={idText}>
+          {idText}
+        </span>
+      )
     return (
       <Link
         to={{ name: 'show', resourceId, recordId }}
         className={cn(idClassName, 'hover:underline')}
+        title={idText}
         onClick={(e) => e.stopPropagation()}
       >
         {idText}
@@ -2219,7 +2265,10 @@ function Paginator({
             activates; without it the inner buttons row would expand the
             container instead of scrolling internally. `cursor-grab` hints the
             drag affordance; buttons keep their own `cursor-pointer`. */}
-        <div ref={paginationScrollRef} className="max-w-full cursor-grab overflow-x-auto">
+        <div
+          ref={paginationScrollRef}
+          className="max-w-full cursor-grab overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
+        >
           <Pagination
             pageIndex={pageIndex}
             pageCount={pageCount}

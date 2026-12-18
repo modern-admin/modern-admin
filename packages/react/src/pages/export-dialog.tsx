@@ -4,14 +4,10 @@
 // properties + the active ListQuery.
 
 import * as React from 'react'
-import {
-  Button,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@modern-admin/ui'
-import { Download, FileJson, FileSpreadsheet, X } from 'lucide-react'
+import { Button, DialogFooter } from '@modern-admin/ui'
+import { Download, X } from 'lucide-react'
+import { WorkflowDialogHeader } from './workflow-dialog-header.js'
+import { ExportFormatButtons } from './export-format-buttons.js'
 import { BackgroundExportDialog } from './background-export-dialog.js'
 import { useAdminClient } from '../provider.js'
 import { useI18n } from '../i18n.js'
@@ -96,45 +92,10 @@ function ImmediateExportDialog({
 
   return (
     <>
-      <DialogHeader>
-        <DialogTitle>{t('export:title')}</DialogTitle>
-        <DialogDescription>
-          {t('export:description', { resource: resourceLabel })}
-        </DialogDescription>
-      </DialogHeader>
-
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <Button
-          type="button"
-          variant="outline"
-          className="h-auto justify-start gap-3 py-3"
-          disabled={!!busy}
-          onClick={() => run('csv')}
-        >
-          <FileSpreadsheet className="size-5 shrink-0" />
-          <div className="min-w-0 flex flex-col items-start text-left overflow-hidden">
-            <span className="font-medium">CSV</span>
-            <span className="text-xs text-muted-foreground truncate w-full">
-              {t('export:csvHint')}
-            </span>
-          </div>
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          className="h-auto justify-start gap-3 py-3"
-          disabled={!!busy}
-          onClick={() => run('json')}
-        >
-          <FileJson className="size-5 shrink-0" />
-          <div className="min-w-0 flex flex-col items-start text-left overflow-hidden">
-            <span className="font-medium">JSON</span>
-            <span className="text-xs text-muted-foreground truncate w-full">
-              {t('export:jsonHint')}
-            </span>
-          </div>
-        </Button>
-      </div>
+      <WorkflowDialogHeader icon={Download} title={t('export:title')}>
+        {t('export:description', { resource: resourceLabel })}
+      </WorkflowDialogHeader>
+      <ExportFormatButtons disabled={Boolean(busy)} onSelect={(format) => void run(format)} />
 
       {busy && (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -147,7 +108,7 @@ function ImmediateExportDialog({
         </div>
       )}
 
-      <DialogFooter>
+      <DialogFooter className="border-t border-border pt-3">
         <Button
           type="button"
           variant="ghost"

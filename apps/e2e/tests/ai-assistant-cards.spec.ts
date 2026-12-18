@@ -97,7 +97,10 @@ test('A2UI prompts submit into the same chat and analytics survive reopening it'
         id: taskId,
         input,
         status: 'succeeded',
-        output: { text: 'Here you go', presentation: { blocks, messages } },
+        output: {
+          text: '1. `49 715` views\n\nReport: `data_summary_report.md`\n\n```text\nreport\n```',
+          presentation: { blocks, messages },
+        },
       }
       return route.fulfill({ json: { taskId, status: 'pending' } })
     }
@@ -137,6 +140,21 @@ test('A2UI prompts submit into the same chat and analytics survive reopening it'
   const input = page.getByPlaceholder('Ask about your data…')
   await input.fill('Build report')
   await input.press('Enter')
+  const views = page.getByRole('listitem').locator('code').filter({ hasText: '49 715' })
+  const reportName = page.locator('code').filter({ hasText: /^data_summary_report\.md$/ })
+  const codeBlock = page.locator('pre code').filter({ hasText: 'report' })
+  await expect(views).toBeVisible()
+  await expect(reportName).toBeVisible()
+  await expect(codeBlock).toBeVisible()
+  for (const code of [views, reportName]) {
+    expect(
+      await code.evaluate((element) =>
+        ['::before', '::after'].map((pseudo) => getComputedStyle(element, pseudo).content),
+      ),
+    ).toEqual(['none', 'none'])
+    await expect(code).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  }
+  await expect(codeBlock).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
   await page.getByText('Sales', { exact: true }).click()
   await click('Send reply')
   const form = page.getByRole('form', { name: 'Report settings' })
@@ -163,4 +181,56 @@ test('A2UI prompts submit into the same chat and analytics survive reopening it'
   await expect(page.getByText('Report settings', { exact: true })).toBeVisible()
   await checkDownload()
   await expect(page.getByRole('button', { name: 'Send reply' })).toHaveCount(0)
+})
+
+test('AI assistant panel resizes from its left edge and fits a narrow viewport', async ({
+  page,
+}) => {
+  const user = { id: uuidv7(), role: 'viewer', name: 'Demo', email: 'demo@example.org' }
+  const config = await new ModernAdmin().toJSON(user)
+  const responses: Record<string, unknown> = {
+    config: { ...config, features: { ...config.features, aiAssistant: true } },
+    'auth/me': { user },
+    dashboard: { dashboard: EMPTY_DASHBOARD },
+    'ai-assistant/settings': { enabled: true, configured: true, canChat: true },
+    'ai-assistant/chats': [],
+  }
+  await page.route('**/admin/api/**', (route) => {
+    const path = new URL(route.request().url()).pathname.split('/admin/api/')[1]!
+    return route.fulfill({ json: responses[path] ?? {} })
+  })
+
+  await page.setViewportSize({ width: 1200, height: 840 })
+  await page.goto('/')
+  const openAssistant = page.getByRole('button', { name: 'Open AI assistant' })
+  await openAssistant.click()
+  const panel = page.getByRole('dialog', { name: 'AI Assistant' })
+  const handle = panel.getByRole('separator', { name: 'Resize assistant panel' })
+  const panelWidth = () => panel.evaluate((element) => element.getBoundingClientRect().width)
+  await expect.poll(panelWidth).toBe(576)
+  await handle.hover()
+  const bounds = (await handle.boundingBox())!
+  const x = bounds.x + bounds.width / 2
+  const y = bounds.y + bounds.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x - 200, y, { steps: 4 })
+  await expect.poll(panelWidth).toBe(776)
+  await page.mouse.move(x + 300, y, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(panelWidth).toBe(400)
+
+  await handle.press('ArrowLeft')
+  await expect.poll(panelWidth).toBe(432)
+  await handle.press('End')
+  await expect.poll(panelWidth).toBe(1152)
+  await panel.getByRole('button', { name: 'Close', exact: true }).click()
+  await openAssistant.click()
+  await expect.poll(panelWidth).toBe(1152)
+
+  await page.setViewportSize({ width: 800, height: 840 })
+  await expect.poll(panelWidth).toBe(752)
+  await page.setViewportSize({ width: 375, height: 840 })
+  await expect(handle).toBeHidden()
+  await expect.poll(panelWidth).toBe(375)
 })

@@ -392,7 +392,7 @@ const MODULE_EXPORTS = [
 @Module({})
 export class ModernAdminModule {
   static forRoot(options: ModernAdminModuleOptions): DynamicModule {
-    const aiEnabled = options.aiAssistant !== undefined && !options.tenancy
+    const aiEnabled = options.aiAssistant !== undefined
     const bullQueueEnabled = !options.aiAssistant?.queue?.dispatcher
     const exportEnabled = options.dataTransfer?.export !== undefined
     const bulkEditEnabled = options.dataTransfer?.bulkEdit !== undefined
@@ -509,9 +509,6 @@ export class ModernAdminModule {
         {
           provide: MODERN_ADMIN,
           useFactory: (resolved: ModernAdminModuleOptions) => {
-            if (resolved.tenancy && aiEnabled) {
-              throw new Error('AI assistant requires a tenant-aware worker and task store')
-            }
             assertAiAssistantAgreement(aiEnabled, resolved)
             assertAiQueueAgreement(aiEnabled, bullQueueEnabled, resolved)
             if (exportEnabled !== (resolved.dataTransfer?.export !== undefined)) {

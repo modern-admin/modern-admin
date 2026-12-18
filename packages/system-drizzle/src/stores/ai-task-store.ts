@@ -10,7 +10,7 @@ import {
   type IAiTaskStore,
   type TaskRow,
 } from '@modern-admin/core'
-import { and, asc, desc, eq, gte, inArray, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm'
 import type { DrizzleLike, SystemTables } from '../types.js'
 
 const TERMINAL: AiTaskStatus[] = ['succeeded', 'failed', 'cancelled']
@@ -31,7 +31,7 @@ export class DrizzleAiTaskStore implements IAiTaskStore {
       recordId: input.recordId ?? null,
       userId: input.userId ?? null,
       status: 'pending',
-      input: input.input ?? {},
+      input: sql`(${JSON.stringify(input.input ?? {})}::text)::jsonb`,
       progress: null,
     })
     const query = input.idempotencyKey
@@ -72,7 +72,20 @@ export class DrizzleAiTaskStore implements IAiTaskStore {
   }
 
   async list(filter: Parameters<IAiTaskStore['list']>[0] = {}): Promise<AiTask[]> {
-    const conds: SQL[] = []
+    return this.listByInput({}, filter)
+  }
+
+  async listByInput(
+    input: Readonly<Record<string, string>>,
+    filter: Parameters<IAiTaskStore['list']>[0] = {},
+  ): Promise<AiTask[]> {
+    // Older drivers may have persisted the JSON text as a JSON string.
+    const column = this.taskTable.input
+    const taskInput = sql`(case when jsonb_typeof(${column}) = 'string'
+      then (${column} #>> '{}')::jsonb else ${column} end)`
+    const conds = Object.entries(input).map(
+      ([field, value]) => sql`${taskInput} -> (${field}::text) = to_jsonb(${value}::text)`,
+    )
     if (filter.kind) conds.push(eq(this.taskTable.kind, filter.kind))
     if (filter.idempotencyKey) conds.push(eq(this.taskTable.idempotencyKey, filter.idempotencyKey))
     if (filter.status) {

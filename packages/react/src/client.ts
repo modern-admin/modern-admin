@@ -361,6 +361,7 @@ export class AdminClient implements IAdminClient {
   private readonly navigate: (url: string) => void
   private readonly organizationKey: string
   private organizationId: string | null = null
+  private demoSessionRestore: Promise<boolean> | null = null
 
   constructor(opts: AdminClientOptions = {}) {
     this.baseUrl = opts.baseUrl?.replace(/\/$/, '') ?? ''
@@ -593,19 +594,27 @@ export class AdminClient implements IAdminClient {
     }
   }
 
-  private async restoreDemoSession(): Promise<boolean> {
+  private restoreDemoSession(): Promise<boolean> {
     const session = this.readDemoSession()
-    if (!session) return false
-    try {
-      await this.request<unknown>(this.signInPath, {
-        method: 'POST',
-        body: JSON.stringify(session),
+    if (!session) return Promise.resolve(false)
+    if (this.demoSessionRestore) return this.demoSessionRestore
+
+    this.demoSessionRestore = this.requestOnce<unknown>(this.signInPath, {
+      method: 'POST',
+      body: JSON.stringify(session),
+    })
+      .then(
+        () => true,
+        (error: unknown) => {
+          if (isTransientAdminError(error)) throw error
+          if (error instanceof AdminApiError && error.status === 401) this.clearDemoSession()
+          return false
+        },
+      )
+      .finally(() => {
+        this.demoSessionRestore = null
       })
-      return true
-    } catch {
-      this.clearDemoSession()
-      return false
-    }
+    return this.demoSessionRestore
   }
 
   config(): Promise<AdminConfig> {
@@ -672,14 +681,16 @@ export class AdminClient implements IAdminClient {
    *  the provider's configured one — omit it unless the host registered that
    *  exact URL with the IdP, or the provider will reject the logout. */
   async logout(options?: { callbackURL?: string }): Promise<void> {
+    this.clearDemoSession()
     try {
+      // Sign out the last cookie even if a background sign-in was already in flight.
+      await this.demoSessionRestore?.catch(() => undefined)
       const result = await this.request<{ url?: string; redirect?: boolean }>(this.signOutPath, {
         method: 'POST',
         body: JSON.stringify(options?.callbackURL ? { callbackURL: options.callbackURL } : {}),
       })
       if (result?.url && result.redirect !== false) this.navigate(result.url)
     } finally {
-      this.clearDemoSession()
       if (this.organizationId) {
         this.organizationId = null
         try {
@@ -1895,6 +1906,15 @@ export class AdminApiError extends Error {
     super(message)
     this.name = 'AdminApiError'
   }
+}
+
+export function isTransientAdminError(error: unknown): boolean {
+  return (
+    !(error instanceof AdminApiError) ||
+    error.status === 408 ||
+    error.status === 429 ||
+    error.status >= 500
+  )
 }
 
 /** Extract a human-readable message from any error thrown by AdminClient.

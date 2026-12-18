@@ -111,12 +111,19 @@ describe('analytics alert windows', () => {
     })
     const first = new AnalyticsAlertsService(admin, options)
     const second = new AnalyticsAlertsService(admin, options)
+    const separateApp = new AnalyticsAlertsService(
+      new ModernAdmin({ ...options, rootPath: '/other-admin' }),
+      options,
+    )
     const { id } = await first.save(principal, rule)
-    const subscription = (await configStore.list('global', null)).find(({ key }) =>
+    expect((await separateApp.list(principal)).rules).toEqual([])
+    const subscription = [...configStore.entries.values()].find(({ key }) =>
       key.startsWith('analytics-alerts:'),
     )
     const start = (subscription?.value as { rules: [{ state: { lastWindow: number } }] }).rules[0]
       .state.lastWindow
+    await separateApp.check(start + 2 * period)
+    expect((await first.list(principal)).rules[0]).toMatchObject({ state: 'waiting' })
     await first.check(start + period)
     expect((await first.list(principal)).rules[0]).toMatchObject({
       state: 'confirming',

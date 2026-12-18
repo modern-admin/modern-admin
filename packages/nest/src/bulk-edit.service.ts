@@ -221,7 +221,8 @@ export class BulkEditService implements OnModuleInit, OnApplicationShutdown {
         }))
         if (differences.every(({ before, after }) => before === after)) continue
         targets.push({ id: record.id, fingerprint: this.fingerprint(fields, record.params) })
-        if (samples.length < 5) samples.push({ id: record.id, changes: differences })
+        if (samples.length < 5)
+          samples.push({ id: record.id, title: record.title, changes: differences })
       }
       if (
         !result.records.length ||

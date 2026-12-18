@@ -59,14 +59,39 @@ export async function seedDemoLifecycle() {
       create: { id: uuidv7(), title, notes, deletedAt },
     })
   }
-  const email = 'demo-viewer@example.com'
-  if (await prisma.maUser.findUnique({ where: { email }, select: { id: true } })) return
+  await prisma.maRole.upsert({
+    where: { id: 'demo-editor' },
+    update: {},
+    create: {
+      id: 'demo-editor',
+      description: 'Can edit customers and lifecycle records in the demo.',
+      permissions: {
+        customers: ['list', 'show', 'search', 'values', 'new', 'edit'],
+        [DEMO_LIFECYCLE_RESOURCE]: ['list', 'show', 'new', 'edit'],
+      },
+    },
+  })
   const api = auth.api as unknown as {
     createUser(args: {
       body: { email: string; password: string; name: string; role: string }
     }): Promise<unknown>
   }
-  await api.createUser({
-    body: { email, password: 'viewer12345', name: 'Demo Viewer', role: 'viewer' },
-  })
+  for (const body of [
+    {
+      email: 'demo-viewer@example.com',
+      password: 'viewer12345',
+      name: 'Demo Viewer',
+      role: 'viewer',
+    },
+    {
+      email: 'demo-editor@example.com',
+      password: 'editor12345',
+      name: 'Demo Editor',
+      role: 'demo-editor',
+    },
+  ]) {
+    if (await prisma.maUser.findUnique({ where: { email: body.email }, select: { id: true } }))
+      continue
+    await api.createUser({ body })
+  }
 }

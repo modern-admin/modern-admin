@@ -18,18 +18,20 @@ test('a background export is accessible from the activity center', async ({ page
   expect(response.ok()).toBe(true)
   const { id } = (await response.json()) as { id: string }
   await dialog.getByRole('button', { name: 'Close', exact: true }).first().click()
-  await page.getByRole('link', { name: /^Notifications/ }).click()
-  await page.getByRole('tab', { name: 'Background jobs', exact: true }).click()
+  await page.getByRole('button', { name: /^Notifications/ }).click()
+  const activity = page.getByRole('dialog', { name: 'Activity center' })
+  await expect(page).toHaveURL(/\/resources\/customers\?activity=notifications$/)
+  await activity.getByRole('tab', { name: 'Background jobs', exact: true }).click()
 
-  const job = page.locator('[data-slot=card]').filter({ hasText: id })
+  const job = activity.locator('[data-slot=card]').filter({ hasText: id })
   await expect(job.getByText('Ready', { exact: true })).toBeVisible({ timeout: 15_000 })
   const downloaded = page.waitForEvent('download')
   await job.getByRole('button', { name: 'Download result' }).click()
   const file = await downloaded
   expect(await readFile(await file.path(), 'utf8')).toContain('ada.lovelace1@example.com')
 
-  await page.getByRole('tab', { name: 'Notifications', exact: true }).click()
-  const notification = page
+  await activity.getByRole('tab', { name: 'Notifications', exact: true }).click()
+  const notification = activity
     .locator('[data-slot=card]')
     .filter({ has: page.locator(`a[href$="job=${id}"]`) })
   await notification.getByRole('button', { name: 'Mark as read', exact: true }).click()
@@ -37,6 +39,33 @@ test('a background export is accessible from the activity center', async ({ page
   await page.reload()
   await expect(notification.getByRole('link', { name: 'Open job' })).toBeVisible()
   await expect(notification.getByText('Unread', { exact: true })).toHaveCount(0)
+  await notification.getByRole('link', { name: 'Open job' }).click()
+  await expect(job).toBeVisible()
+  await expect(page).toHaveURL(/\/resources\/customers\?activity=jobs&activityJob=/)
+  await page.keyboard.press('Escape')
+  await expect(activity).toBeHidden()
+  await expect(page).toHaveURL(/\/resources\/customers$/)
+  await expect(page.getByRole('button', { name: /^Notifications/ })).toBeFocused()
+})
+
+test('activity tabs fit a narrow screen without a scroll container', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 })
+  await page.goto('/?group=example')
+  await page.getByRole('button', { name: /^Notifications/ }).click()
+
+  const activity = page.getByRole('dialog', { name: 'Activity center' })
+  const tabs = activity.getByRole('tablist')
+  await expect(tabs).toBeVisible()
+  expect(
+    await tabs.evaluate((element) => ({
+      overflowX: getComputedStyle(element).overflowX,
+      overflowY: getComputedStyle(element).overflowY,
+      fits: element.scrollWidth === element.clientWidth,
+    })),
+  ).toEqual({ overflowX: 'visible', overflowY: 'visible', fits: true })
+  await tabs.getByRole('tab', { name: 'Background jobs' }).click()
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL(/\/\?group=example$/)
 })
 
 test('an operator can configure an alert for a saved dashboard metric', async ({
@@ -72,6 +101,7 @@ test('an operator can configure an alert for a saved dashboard metric', async ({
 
   try {
     await page.goto('/activity?tab=alerts')
+    await expect(page).toHaveURL(/\/\?activity=alerts$/)
     await page.getByRole('button', { name: 'New alert' }).click()
     const editor = page.getByRole('dialog', { name: 'New alert' })
     await editor.getByRole('combobox', { name: 'Dashboard metric' }).click()
@@ -80,7 +110,8 @@ test('an operator can configure an alert for a saved dashboard metric', async ({
     await editor.getByLabel('Consecutive windows').fill('3')
     await editor.getByRole('button', { name: 'Save', exact: true }).click()
 
-    const rule = page.locator('[data-slot=card]').filter({ hasText: title })
+    const activity = page.getByRole('dialog', { name: 'Activity center' })
+    const rule = activity.locator('[data-slot=card]').filter({ hasText: title })
     await expect(rule.getByText('3 consecutive windows')).toBeVisible()
     await page.reload()
     await expect(rule.getByText('3 consecutive windows')).toBeVisible()

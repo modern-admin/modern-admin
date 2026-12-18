@@ -93,7 +93,7 @@ export class AnalyticsAlertsService implements OnApplicationBootstrap, OnModuleD
     if (!this.enabled) return
     if (this.cron) {
       this.cron.register({
-        name: 'modern-admin-analytics-alerts',
+        name: this.scopeId,
         cron: '* * * * *',
         skipIfRunning: true,
         handler: () => this.check(),
@@ -224,7 +224,7 @@ export class AnalyticsAlertsService implements OnApplicationBootstrap, OnModuleD
     const store = this.options.configStore
     const resolve = analyticsAlertResolver(this.options)
     if (!store?.compareAndSet || !resolve) return
-    for (const row of await store.list('global', null)) {
+    for (const row of await store.list('global', this.scopeId)) {
       if (!row.key.startsWith(PREFIX)) continue
       const parsed = subscriptionZ.safeParse(row.value)
       if (!parsed.success) continue
@@ -311,7 +311,7 @@ export class AnalyticsAlertsService implements OnApplicationBootstrap, OnModuleD
           rules.push({ ...rule, state })
         }
         if (changed) {
-          await store.compareAndSet('global', null, row.key, row.value, {
+          await store.compareAndSet('global', this.scopeId, row.key, row.value, {
             ...subscription,
             rules,
             events: events.sort((a, b) => a.at - b.at).slice(-MAX_EVENTS),
@@ -385,8 +385,19 @@ export class AnalyticsAlertsService implements OnApplicationBootstrap, OnModuleD
   private key(principal: CurrentAdmin) {
     return (
       PREFIX +
-      transferDigest(stableStringify([principal.id, this.admin.tenantContext(principal)?.tenantId]))
+      transferDigest(
+        stableStringify([
+          this.scopeId,
+          principal.id,
+          this.admin.tenantContext(principal)?.tenantId,
+        ]),
+      )
     )
+  }
+
+  private get scopeId() {
+    const namespace = this.admin.options.tenancy?.namespace ?? this.admin.rootPath
+    return 'modern-admin-analytics-alerts-' + transferDigest(namespace)
   }
 
   private empty(principal: CurrentAdmin): Subscription {
@@ -400,7 +411,7 @@ export class AnalyticsAlertsService implements OnApplicationBootstrap, OnModuleD
 
   private async load(principal: CurrentAdmin) {
     const parsed = subscriptionZ.safeParse(
-      await this.options.configStore!.get('global', null, this.key(principal)),
+      await this.options.configStore!.get('global', this.scopeId, this.key(principal)),
     )
     return parsed.success ? parsed.data : this.empty(principal)
   }
@@ -412,11 +423,11 @@ export class AnalyticsAlertsService implements OnApplicationBootstrap, OnModuleD
     const store = this.options.configStore!
     const key = this.key(principal)
     for (let attempt = 0; attempt < 5; attempt++) {
-      const raw = await store.get('global', null, key)
+      const raw = await store.get('global', this.scopeId, key)
       const parsed = subscriptionZ.safeParse(raw)
       if (raw != null && !parsed.success) throw new BadRequestException()
       const next = update(parsed.success ? parsed.data : this.empty(principal))
-      if (await store.compareAndSet!('global', null, key, raw ?? undefined, next)) return
+      if (await store.compareAndSet!('global', this.scopeId, key, raw ?? undefined, next)) return
     }
     throw new ConflictException()
   }

@@ -1,0 +1,58 @@
+{
+  "name": "@modern-admin/documents",
+  "version": "0.16.1",
+  "description": "Autonomous HTML rendering for Modern Admin assistant documents.",
+  "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/documents#readme",
+  "keywords": [
+    "modern-admin",
+    "html",
+    "reports",
+    "presentations"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/modern-admin/modern-admin.git",
+    "directory": "packages/documents"
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "bun ../../scripts/clean.ts dist .tsbuildinfo && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@modern-admin/core": "workspace:^",
+    "marked": "18.4.2"
+  },
+  "devDependencies": {
+    "@modern-admin/tsconfig": "workspace:*",
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}

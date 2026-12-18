@@ -274,6 +274,21 @@ export {
   type AssistantPresentation,
 } from './assistant-presentation.js'
 
+export {
+  assistantDocumentZ,
+  assistantDocumentTextZ,
+  assistantDocumentDataZ,
+  assistantDocumentTemplates,
+  assistantDocumentDataDisplay,
+  assistantDocumentPercentScale,
+  assistantDocumentFields,
+  assistantDocumentPageFields,
+  assistantDocumentSectionFields,
+  assistantDocumentPlacement,
+  type AssistantDocument,
+  type AssistantDocumentData,
+} from './assistant-document.js'
+
 // Dashboard / chart-builder schemas + storage port
 export {
   type Tile as DashboardTile,

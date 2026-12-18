@@ -4,6 +4,51 @@ export const es: LocaleBundle = {
   code: 'es',
   name: 'Español',
   dict: {
+    'cli:optionValue': '{option} requiere un valor',
+    'cli:unknownOption': 'Opción desconocida: {option}',
+    'cli:invalidName': 'Usa un nombre en minúsculas con palabras separadas por guiones',
+    'cli:noPackages': 'No se han declarado paquetes de Modern Admin',
+    'cli:manifestUnreadable': 'No se pudo leer package.json',
+    'cli:schemaField': 'Se esperaba {expected} en {field}, pero se encontró {actual}',
+    'cli:noField': 'campo ausente',
+    'cli:accountConstraint':
+      'MaAccount debe tener la restricción de unicidad para issuer/accountId',
+    'cli:missingModels': 'Faltan modelos: {models}',
+    'cli:prismaMatches': 'Las definiciones del sistema de Prisma coinciden',
+    'cli:drizzleMissing':
+      'Comprueba que el esquema de Drizzle incluya las exportaciones de las tablas del sistema',
+    'cli:drizzlePresent': 'La exportación del esquema del sistema de Drizzle está presente',
+    'cli:noSchema': 'No se detectó ningún esquema local compatible',
+    'cli:configOption': 'Usa --config para comprobar los recursos, roles y almacenes inicializados',
+    'cli:exportAdmin': 'El módulo de diagnóstico debe exportar admin',
+    'cli:noResources': 'No hay recursos registrados',
+    'cli:roleResource': 'Recurso de roles {resource}',
+    'cli:matrixResolved': 'Se cargó la matriz de permisos',
+    'cli:matrixInvalid': 'La matriz de permisos no existe o no es válida',
+    'cli:rolesResourceRequired': 'Configura rolesResourceId para comprobar una matriz de permisos',
+    'cli:rolesDisabled': 'La matriz de permisos está deshabilitada',
+    'cli:dashboardStore':
+      'Guardar paneles compartidos requiere un almacén de configuración con compareAndSet',
+    'cli:assistantStore':
+      'El asistente de IA requiere un almacén de tareas y otro de configuración',
+    'cli:mediaStore': 'Configura los almacenes de tareas y de configuración',
+    'cli:exportResolver':
+      'La exportación en segundo plano necesita una función para resolver la identidad del usuario',
+    'cli:bulkEditResolver':
+      'La edición masiva necesita una función para resolver la identidad del usuario',
+    'cli:invalidMatchBy': 'El valor de matchBy para importar CSV no es válido en {resource}',
+    'cli:exportOptions':
+      'Exporta options junto con admin para comprobar la configuración del módulo de Nest',
+    'cli:diagnosticsUnreadable': 'No se pudo cargar o inspeccionar el módulo de diagnóstico',
+    'cli:installFailed': 'Falló la instalación de dependencias y se restauró package.json',
+    'cli:noUpdates': 'Esta versión de la CLI no cambia las dependencias.',
+    'cli:applyPlan': 'Ejecuta el comando con --write para aplicar este plan.',
+    'cli:migrationReminder':
+      'Consulta las notas de la versión y ejecuta las migraciones del proyecto.',
+    'cli:nameRequired': 'Indica un nombre para el archivo que se va a generar',
+    'cli:wouldCreate': 'Se crearía {target}',
+    'cli:created': 'Se creó {target}',
+
     'activity:title': 'Centro de actividad',
     'activity:notifications': 'Notificaciones',
     'activity:jobs': 'Tareas en segundo plano',
@@ -802,6 +847,7 @@ export const es: LocaleBundle = {
     'keyValue:noMatches': 'Sin coincidencias — pulsa Enter para conservar "{value}".',
     'aiAssistant:queue.cancel': 'Quitar de la cola',
     'aiAssistant:title': 'Asistente IA',
+    'aiAssistant:resize': 'Cambiar el ancho del panel del asistente',
     'aiAssistant:fab.label': 'Abrir asistente IA',
     'aiAssistant:fab.short': 'IA',
     'aiAssistant:description':
@@ -827,6 +873,18 @@ export const es: LocaleBundle = {
       'Ejecuté la solicitud, pero el modelo no devolvió una respuesta de texto. Prueba a precisar la pregunta o activa los logs de depuración para revisar el resultado de la herramienta.',
     'aiAssistant:fallback.noRows': 'No se encontraron registros para esta solicitud.',
     'aiAssistant:fallback.rowsFound': 'Filas encontradas: {count}.',
+    'aiAssistant:document.report': 'Informe',
+    'aiAssistant:document.presentation': 'Presentación',
+    'aiAssistant:document.fullscreen': 'Pantalla completa',
+    'aiAssistant:document.print': 'Imprimir / Guardar PDF',
+    'aiAssistant:document.zoom': 'Zoom',
+    'aiAssistant:document.pages': 'Páginas',
+    'aiAssistant:document.preview': 'Vista previa',
+    'aiAssistant:document.download': 'Descargar HTML',
+    'aiAssistant:document.editPrompt': 'Revisa el documento «{title}» (tarea {id}). ',
+    'aiAssistant:document.theme': 'Tema',
+    'aiAssistant:document.light': 'Claro',
+    'aiAssistant:document.dark': 'Oscuro',
     'aiAssistant:cards.submit': 'Enviar respuesta',
     'aiAssistant:cards.privacy':
       'Tus respuestas se enviarán a este chat. No introduzcas contraseñas ni datos secretos.',

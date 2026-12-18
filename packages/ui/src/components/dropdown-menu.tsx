@@ -2,25 +2,14 @@ import * as React from 'react'
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu'
 import { Check, ChevronRight, Circle } from 'lucide-react'
 import { cn } from '../lib/utils.js'
-import { usePortalContainer, useViewportCollisionPadding } from '../lib/floating-layer.js'
+import { useViewportCollisionPadding } from '../lib/floating-layer.js'
 
 export const DropdownMenu = DropdownMenuPrimitive.Root
 export const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
 export const DropdownMenuGroup = DropdownMenuPrimitive.Group
 export const DropdownMenuSub = DropdownMenuPrimitive.Sub
 export const DropdownMenuRadioGroup = DropdownMenuPrimitive.RadioGroup
-
-/** Same as the Radix portal, but defaults its target to the enclosing
- *  Dialog/Sheet content — see lib/floating-layer.tsx for why that matters on
- *  touch devices. Used by call sites that portal submenus themselves. */
-export const DropdownMenuPortal = ({
-  container,
-  ...props
-}: React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Portal>): React.ReactElement => {
-  const portalContainer = usePortalContainer()
-  return <DropdownMenuPrimitive.Portal container={container ?? portalContainer} {...props} />
-}
-DropdownMenuPortal.displayName = 'DropdownMenuPortal'
+export const DropdownMenuPortal = DropdownMenuPrimitive.Portal
 
 export const DropdownMenuSubTrigger = ({
   ref,
@@ -72,8 +61,7 @@ export const DropdownMenuSubContent = ({
 export interface DropdownMenuContentProps extends React.ComponentPropsWithoutRef<
   typeof DropdownMenuPrimitive.Content
 > {
-  /** Override the portal target. Defaults to the enclosing Dialog/Sheet
-   *  content (so touch-scroll works inside it) or `document.body`. */
+  /** Override the portal target. Defaults to `document.body`. */
   container?: HTMLElement | null
 }
 
@@ -86,10 +74,9 @@ export const DropdownMenuContent = ({
   ...props
 }: React.PropsWithoutRef<DropdownMenuContentProps> &
   React.RefAttributes<React.ElementRef<typeof DropdownMenuPrimitive.Content>>) => {
-  const portalContainer = usePortalContainer()
   const viewportPadding = useViewportCollisionPadding()
   return (
-    <DropdownMenuPrimitive.Portal container={container ?? portalContainer}>
+    <DropdownMenuPrimitive.Portal container={container}>
       <DropdownMenuPrimitive.Content
         ref={ref}
         sideOffset={sideOffset}

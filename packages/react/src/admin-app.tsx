@@ -626,13 +626,19 @@ export interface AdminAppProps {
   brand?: AdminBrand
 }
 
-function FullscreenSpinner({ brand }: { brand?: AdminBrand } = {}): React.ReactElement {
+function SessionScreen({
+  brand,
+  retry,
+}: {
+  brand?: AdminBrand
+  retry?: () => void
+}): React.ReactElement {
   const { t } = useI18n()
   const appName = useBrandName(brand)
   return (
     <div
       role="status"
-      aria-busy="true"
+      aria-busy={!retry}
       aria-live="polite"
       className="flex min-h-screen flex-col items-center justify-center gap-6 bg-background p-6"
     >
@@ -642,10 +648,19 @@ function FullscreenSpinner({ brand }: { brand?: AdminBrand } = {}): React.ReactE
         </span>
         <span className="text-xl font-semibold tracking-tight">{appName}</span>
       </div>
-      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner />
-        <span>{t('common:loading')}</span>
-      </div>
+      {retry ? (
+        <div className="flex flex-col items-center gap-3 text-center text-sm text-muted-foreground">
+          <p>{t('errors:server')}</p>
+          <Button type="button" variant="outline" onClick={retry}>
+            {t('common:refresh')}
+          </Button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Spinner />
+          <span>{t('common:loading')}</span>
+        </div>
+      )}
     </div>
   )
 }
@@ -749,7 +764,8 @@ export function AdminApp({
   showSidebarResourceIds,
   brand,
 }: AdminAppProps = {}): React.ReactElement {
-  const { user, isLoading, isAuthenticated, organizations, organizationId } = useCurrentUser()
+  const { user, isLoading, isAuthenticated, organizations, organizationId, error, retry } =
+    useCurrentUser()
   // Kick off the bootstrap config fetch in parallel with the session check.
   // The shell needs both, and serialising them (me → render shell → config)
   // costs a full extra round-trip on every cold load. A 401 while logged
@@ -779,7 +795,8 @@ export function AdminApp({
       },
     [showIds, brandTitle, brandLogoUrl, basePath],
   )
-  if (isLoading) return <FullscreenSpinner brand={brand} />
+  if (isLoading) return <SessionScreen brand={brand} />
+  if (error && !user) return <SessionScreen brand={brand} retry={retry} />
   if (!isAuthenticated || !user) return <LoginPage hint={loginHint} brand={brand} />
   if (organizations && !organizationId)
     return <OrganizationPicker hasMemberships={organizations.length > 0} />

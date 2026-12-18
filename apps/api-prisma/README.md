@@ -34,6 +34,9 @@ is per record; audit-log `keepLast` is global.
 
 ## Setup
 
+Use `bun run demo:start` from the repository root to launch the regular and
+organization demos with isolated PostgreSQL and Redis instances.
+
 From the repository root, copy `apps/api-prisma/.env.example` to
 `apps/api-prisma/.env`. Set `BETTER_AUTH_SECRET` and check that
 `DATABASE_URL` points to the demo database.

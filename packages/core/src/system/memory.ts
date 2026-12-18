@@ -426,7 +426,16 @@ export class MemoryAiTaskStore implements IAiTaskStore {
     return this.tasks.find((task) => task.idempotencyKey === idempotencyKey) ?? null
   }
   async list(filter: Parameters<IAiTaskStore['list']>[0] = {}): Promise<AiTask[]> {
-    let result = this.tasks.slice()
+    return this.listByInput({}, filter)
+  }
+  async listByInput(
+    input: Readonly<Record<string, string>>,
+    filter: Parameters<IAiTaskStore['list']>[0] = {},
+  ): Promise<AiTask[]> {
+    const fields = Object.entries(input)
+    let result = this.tasks.filter((task) =>
+      fields.every(([key, value]) => task.input[key] === value),
+    )
     if (filter.kind) result = result.filter((t) => t.kind === filter.kind)
     if (filter.idempotencyKey) {
       result = result.filter((t) => t.idempotencyKey === filter.idempotencyKey)

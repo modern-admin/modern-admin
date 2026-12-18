@@ -94,6 +94,11 @@ export interface IWebhookStore {
 
 // ─── Config ───────────────────────────────────────────────────────────────
 
+export interface ConfigPageOptions {
+  limit: number
+  afterKey?: string
+}
+
 export interface IConfigStore {
   /** Atomically replace a matching JSON value. An undefined expectation means insert only. */
   compareAndSet?(
@@ -107,6 +112,12 @@ export interface IConfigStore {
   set(scope: ConfigScope, scopeId: string | null, key: string, value: unknown): Promise<void>
   delete(scope: ConfigScope, scopeId: string | null, key: string): Promise<void>
   list(scope: ConfigScope, scopeId: string | null): Promise<ConfigEntry[]>
+  /** List at most limit rows in ascending key order, strictly after afterKey. */
+  listPage?(
+    scope: ConfigScope,
+    scopeId: string | null,
+    page: ConfigPageOptions,
+  ): Promise<ConfigEntry[]>
 }
 
 // ─── History ──────────────────────────────────────────────────────────────
@@ -171,6 +182,11 @@ export interface IAiTaskStore {
     createdAfter?: string
     limit?: number
   }): Promise<AiTask[]>
+  /** Match top-level string fields in the saved input before applying the list limit. */
+  listByInput?(
+    input: Readonly<Record<string, string>>,
+    filter?: Parameters<IAiTaskStore['list']>[0],
+  ): Promise<AiTask[]>
 
   /**
    * Update task status. `output`/`error` are written when terminal.

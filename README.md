@@ -40,6 +40,12 @@ Ask for a date range form, a chart of daily orders and a downloadable
 Markdown report in one conversation. The built-in chat renders A2UI cards
 and keeps reports in history. Markdown files share a 10 MiB limit per reply.
 
+For a styled document, ask for an HTML report or a 16:9 presentation and
+specify the desired sections, data and theme. Open its preview from chat,
+download the standalone HTML, or print to PDF from the viewer. Slide navigation
+works in the downloaded file offline. Use **Edit** on the document card to
+request a revision in the same conversation. Each revision is saved in history.
+
 Charts in chat leave the shared dashboard unchanged. For dashboard edits,
 compare the proposed layout with the current one and apply or discard the
 draft. Undo is available until the next dashboard save.
