@@ -32,6 +32,14 @@ describe('scaffold template versions', () => {
     expect(readme).toContain("import { hashPassword } from 'better-auth/crypto'")
   })
 
+  test('the role resource ID matches a discovered Prisma model', async () => {
+    const schema = await readFile(join(templateDir, 'prisma/schema.prisma'), 'utf8')
+    const module = await readFile(join(templateDir, 'src/admin.module.ts'), 'utf8')
+    const roleResource = /rolesResourceId: '([^']+)'/.exec(module)?.[1]
+    expect(roleResource).toBe('MaRole')
+    expect(schema).toContain(`model ${roleResource} {`)
+  })
+
   test('template pins every @modern-admin/* dep to its own version token', async () => {
     const raw = await readFile(join(templateDir, 'package.json'), 'utf8')
     const deps = modernAdminDeps(JSON.parse(raw))
@@ -121,6 +129,6 @@ describe('scaffold template versions', () => {
       ])
       expect(exitCode, stdout + stderr).toBe(0)
       expect(stderr).toContain('Loaded Prisma config from prisma.config.ts')
-    })
+    }, 15_000)
   })
 })

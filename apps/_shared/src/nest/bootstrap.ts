@@ -34,7 +34,7 @@ export interface BootstrapAppOptions {
   /** Default port when neither `API_PORT` nor an explicit override is set. */
   defaultPort?: number
   /** Default uploads dir (relative to `process.cwd()`); served at `/uploads`. */
-  uploadsDir?: string
+  uploadsDir?: string | false
   /**
    * Async hook that runs before NestFactory.create — use this for
    * database migrations and demo seed steps that must complete before
@@ -79,7 +79,8 @@ export async function bootstrapApp(options: BootstrapAppOptions): Promise<void> 
   const app = await NestFactory.create<NestExpressApplication>(
     AppModule as Parameters<typeof NestFactory.create>[0],
   )
-  app.useStaticAssets(join(process.cwd(), uploadsDir), { prefix: '/uploads' })
+  if (uploadsDir !== false)
+    app.useStaticAssets(join(process.cwd(), uploadsDir), { prefix: '/uploads' })
   app.enableCors({
     origin: process.env.WEB_ORIGIN?.split(',') ?? true,
     credentials: true,

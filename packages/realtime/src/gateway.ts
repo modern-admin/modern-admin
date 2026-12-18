@@ -30,7 +30,8 @@ interface RealtimeSocketLike {
   leave?(room: string): unknown
   emit(event: string, ...args: unknown[]): unknown
   /** socket.io handshake — carries the upgrade request headers (cookies). */
-  handshake?: { headers?: Record<string, unknown> }
+  handshake?: { headers?: Record<string, unknown>; auth?: { tenantId?: unknown } }
+  disconnect?(close?: boolean): void
   /** Per-socket bag; we stash the authenticated principal here. */
   data?: { currentAdmin?: CurrentAdmin }
 }
@@ -130,6 +131,7 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
   public server!: RealtimeServerLike
 
   private unsubscribe: (() => void) | null = null
+  private tenantSubscribers?: Map<RealtimeSocketLike, Set<string>>
 
   constructor(
     @Inject(REALTIME_BUS) private readonly bus: IRealtimeBus,
@@ -138,9 +140,7 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     if (this.unsubscribe) return
-    this.unsubscribe = await this.bus.subscribe((event) => {
-      this.broadcast(event)
-    })
+    this.unsubscribe = await this.bus.subscribe((event) => this.broadcast(event))
   }
 
   afterInit(server?: RealtimeServerLike): void {
@@ -159,7 +159,11 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
             return
           }
           socket.data = { ...(socket.data ?? {}), currentAdmin }
-          if (currentAdmin.id !== undefined && typeof socket.join === 'function') {
+          if (
+            !this.admin.options.tenancy &&
+            currentAdmin.id !== undefined &&
+            typeof socket.join === 'function'
+          ) {
             socket.join(userRoom(String(currentAdmin.id)))
           }
           next()
@@ -171,11 +175,69 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
   private async authenticate(socket: RealtimeSocketLike): Promise<CurrentAdmin | null> {
     const headers = socket.handshake?.headers
     if (!headers) return null
-    return this.admin.auth.getCurrentUser({ headers })
+    const identity = await this.admin.auth.getCurrentUser({ headers })
+    if (!identity || !this.admin.options.tenancy) return identity
+    if (identity.apiKey != null) return null
+    const supplied = socket.handshake?.auth?.tenantId
+    const requested =
+      typeof supplied === 'string' ? supplied : supplied === undefined ? undefined : ''
+    return (await this.admin.resolveTenantPrincipal(identity, requested)) ?? null
+  }
+
+  handleDisconnect(socket: RealtimeSocketLike): void {
+    this.tenantSubscribers?.delete(socket)
+  }
+
+  private async broadcastTenant(event: RealtimeEvent): Promise<void> {
+    if (
+      !this.tenantSubscribers ||
+      !event.tenantId ||
+      event.tenantNamespace !== (this.admin.options.tenancy?.namespace ?? this.admin.rootPath)
+    )
+      return
+    await Promise.all(
+      [...this.tenantSubscribers].map(async ([socket, resources]) => {
+        const current = socket.data?.currentAdmin
+        if (
+          !current ||
+          this.admin.tenantContext(current)?.tenantId !== event.tenantId ||
+          !resources.has(event.resourceId) ||
+          (event.audienceUserId && current.id !== event.audienceUserId)
+        )
+          return
+        try {
+          const identity = await this.admin.auth.getCurrentUser({
+            headers: socket.handshake?.headers,
+          })
+          if (!identity || identity.id !== current.id || identity.apiKey != null)
+            throw new Error('Unauthorized')
+          const principal = await this.admin.resolveTenantPrincipal(identity, event.tenantId)
+          if (!(await this.admin.canAccess(event.resourceId, 'list', principal))) {
+            resources.delete(event.resourceId)
+            return
+          }
+          if (this.tenantSubscribers?.get(socket)?.has(event.resourceId)) {
+            socket.emit(REALTIME_EVENT, {
+              kind: event.kind,
+              resourceId: event.resourceId,
+              at: event.at,
+              ...(event.audienceUserId && event.taskId
+                ? { taskId: event.taskId, taskStatus: event.taskStatus }
+                : {}),
+            })
+          }
+        } catch {
+          this.handleDisconnect(socket)
+          socket.disconnect?.(true)
+        }
+      }),
+    )
   }
 
   /** Broadcast an event to subscribers of the resource room and the global room. */
-  broadcast(event: RealtimeEvent): void {
+  broadcast(event: RealtimeEvent): void | Promise<void> {
+    if (this.admin.options.tenancy) return this.broadcastTenant(event)
+    if (event.tenantId) return
     const server = this.server
     if (!server) return
     if (typeof server.to === 'function') {
@@ -196,6 +258,21 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
     @ConnectedSocket() client: RealtimeSocketLike,
   ): Promise<{ ok: true }> {
     const currentAdmin = client.data?.currentAdmin
+    if (this.admin.options.tenancy) {
+      if (!this.admin.tenantContext(currentAdmin)) return { ok: true }
+      this.tenantSubscribers ??= new Map()
+      const subscription = this.tenantSubscribers.get(client) ?? new Set<string>()
+      this.tenantSubscribers.set(client, subscription)
+      const ids = body?.all
+        ? this.admin.resources.map((resource) => resource.decorate().id)
+        : body?.resourceId
+          ? [body.resourceId]
+          : []
+      for (const id of ids) {
+        if (await this.admin.canAccess(id, 'list', currentAdmin)) subscription.add(id)
+      }
+      return { ok: true }
+    }
     if (typeof client.join !== 'function') return { ok: true }
     // `{ all: true }` is a per-principal firehose: join a resource room for
     // every resource this principal may read, rather than a shared ALL_ROOM
@@ -219,6 +296,11 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
     @MessageBody() body: { resourceId?: string; all?: boolean },
     @ConnectedSocket() client: RealtimeSocketLike,
   ): { ok: true } {
+    if (this.admin.options.tenancy) {
+      if (body?.all) this.tenantSubscribers?.delete(client)
+      else if (body?.resourceId) this.tenantSubscribers?.get(client)?.delete(body.resourceId)
+      return { ok: true }
+    }
     if (typeof client.leave !== 'function') return { ok: true }
     if (body?.all) {
       for (const resource of this.admin.resources) {

@@ -1,3 +1,5 @@
+import { RecordConflictError } from '../../errors/record-conflict.js'
+import { BulkEditConflictError } from '../../bulk-edit.js'
 import { RecordNotFoundError } from '../../errors'
 import type { Action, ActionContext, ActionRequest, RecordActionResponse } from '../action.js'
 
@@ -16,7 +18,15 @@ const handler = async (
   }
 
   const payload = (request.payload ?? {}) as Record<string, unknown>
-  const updated = await resource.update(id, payload)
+  const expected = context.expectedValues
+  const updated = expected
+    ? await resource.updateIf?.(id, payload, expected)
+    : await resource.update(id, payload)
+  if (!updated) {
+    if (request.expectedValues) throw new BulkEditConflictError()
+    if (expected) throw new RecordConflictError()
+    throw new RecordNotFoundError(id, resource.id())
+  }
   // Cache invalidation happens centrally in `ModernAdmin.invoke()` after
   // all after-hooks have run — see `invalidateMutationCaches`.
   return {

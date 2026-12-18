@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { execute, parse } from 'graphql'
-import { ModernAdmin } from '@modern-admin/core'
+import { BaseProperty, ModernAdmin, type ParamsType } from '@modern-admin/core'
 import { buildGraphqlSchema, createContext } from '../src/schema-builder.js'
 import { MemDatabase, MemResource, seed } from './_helpers/in-memory.js'
 
@@ -136,6 +136,45 @@ describe('GraphQL schema', () => {
     )
     expect(result.errors).toBeUndefined()
     expect(result.data?.updateUsers).toEqual({ id: '1', name: 'Ada Lovelace' })
+  })
+
+  test('publishes the revision as metadata and reports stale GraphQL edits', async () => {
+    class VersionedResource extends MemResource {
+      override supportsRecordLifecycle(field: string, kind: 'version' | 'archive'): boolean {
+        return field === 'revision' && kind === 'version'
+      }
+
+      override async updateIf(id: string, payload: ParamsType, expected: ParamsType) {
+        const record = await this.findOne(id)
+        if (!record || record.get('revision') !== expected.revision) return null
+        return this.update(id, this.lifecycleData(payload))
+      }
+    }
+
+    const users = seed().tables[0]!
+    users.properties.push(new BaseProperty({ path: 'revision', type: 'string' }))
+    users.rows[0]!.revision = 'initial'
+    const admin = new ModernAdmin({
+      resources: [
+        {
+          resource: new VersionedResource(users),
+          options: { optimisticLock: { field: 'revision' } },
+        },
+      ],
+    })
+    const read = await run(admin, '{ usersOne(id: "1") { name modernAdminVersion } }')
+    expect(read.data?.usersOne).toEqual({ name: 'Ada', modernAdminVersion: 'initial' })
+    const update =
+      'mutation { updateUsers(id: "1", expectedVersion: "initial", input: {name: "Grace"}) { name modernAdminVersion } }'
+    const saved = await run(admin, update)
+    expect(saved.errors).toBeUndefined()
+    expect(saved.data?.updateUsers).toMatchObject({
+      name: 'Grace',
+      modernAdminVersion: expect.any(String),
+    })
+    expect(await run(admin, update)).toMatchObject({
+      errors: [{ extensions: { code: 'RECORD_CONFLICT' } }],
+    })
   })
 
   test('delete mutation removes a record', async () => {

@@ -327,7 +327,7 @@ function HistoryView({
           </TooltipProvider>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-2 overflow-x-auto whitespace-nowrap empty:hidden">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 empty:hidden">
         {heat && detail ? <span>{detail.label}</span> : legend}
       </div>
     </div>

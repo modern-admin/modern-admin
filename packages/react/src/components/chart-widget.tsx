@@ -86,10 +86,12 @@ import {
 } from '../dashboard/value-format.js'
 import {
   alignPreviousSeries,
+  PREVIOUS_KEY_PREFIX,
   serverPreviousRangeOf,
   sumSeries,
   computeDelta,
 } from '../dashboard/compare.js'
+import { drilldownFilters } from '../dashboard/drilldown.js'
 import {
   timeRangePresetZ,
   aggregationStepZ,
@@ -120,6 +122,7 @@ export interface ChartWidgetProps {
   onEdit(): void
   onDelete(): void
   onMove?(): void
+  onOpenRecords?(resource: string, filters: FilterMap): void
   /** Called when the user tweaks step / range directly on the widget. */
   onUpdate(input: ChartDefInput): void
 }
@@ -132,6 +135,7 @@ export function ChartWidget({
   onEdit,
   onDelete,
   onMove,
+  onOpenRecords,
   onUpdate,
 }: ChartWidgetProps): React.ReactElement {
   const { t, locale } = useI18n()
@@ -181,6 +185,32 @@ export function ChartWidget({
   const { data, isLoading, isError, refetch, isFetching } = useTimeSeries(query, config)
   const range = data?.window ?? initialRange
   const missing = config.missingValues ?? defaultMissing(config)
+  const canDrillDown =
+    !!onOpenRecords &&
+    !editingLayout &&
+    config.metric === 'count' &&
+    renderStep !== 'all' &&
+    data?.supported === true &&
+    data.drilldownSupported !== false &&
+    !data.truncated
+  const groupProperty = resourceConfig?.properties.find((p) => p.path === query.groupBy)
+  const pointAction = (date: string, key: string, sourceDate?: string) => {
+    if (!canDrillDown || !onOpenRecords) return undefined
+    const previous = key.startsWith(PREVIOUS_KEY_PREFIX) && sourceDate !== undefined
+    const sourceKey = previous ? key.slice(PREVIOUS_KEY_PREFIX.length) : key
+    const sourceSeries = previous ? data.previous : data.series
+    if (
+      !sourceSeries
+        ?.find((s) => s.key === sourceKey)
+        ?.points.some((point) => point.date === (sourceDate ?? date) && point.value > 0)
+    )
+      return undefined
+    const window = previous ? serverPreviousRangeOf(range) : range
+    const filters =
+      window &&
+      drilldownFilters(query, window, renderStep, sourceDate ?? date, sourceKey, groupProperty)
+    return filters ? () => onOpenRecords(config.resource, filters) : undefined
+  }
 
   const refreshLabel = data?.rollup?.refreshedAt
     ? t('dashboard:widget.rollupStatus')
@@ -293,7 +323,14 @@ export function ChartWidget({
     }
     const primary = transformSeries(prepared, config.transform).map((s) => {
       const color = config.series?.[s.key]?.color
-      return color ? { ...s, color } : s
+      return {
+        ...s,
+        color,
+        tooltipHint:
+          canDrillDown && s.key === '__other__'
+            ? t('dashboard:widget.otherRecordsUnavailable')
+            : undefined,
+      }
     })
     if (!compareActive || !data?.previous?.length) return primary
     const prevRange = serverPreviousRangeOf(range)
@@ -323,6 +360,7 @@ export function ChartWidget({
     missing,
     config.visualisation,
     config.series,
+    canDrillDown,
     t,
   ])
 
@@ -574,10 +612,7 @@ export function ChartWidget({
             ) : (
               <span className="ml-auto hidden tabular-nums @md:inline">
                 {range.from.includes('T') ? (
-                  <>
-                    {makeTickFormatter('minute', locale)(range.from)} —{' '}
-                    {makeTickFormatter('minute', locale)(range.to)} UTC
-                  </>
+                  <>{formatRollingRange(range, locale)}</>
                 ) : (
                   <>
                     {range.from} — {range.to}
@@ -671,11 +706,14 @@ export function ChartWidget({
               labelFormatter={makeLabelFormatter(renderStep, locale)}
               valueFormatter={valueFormatter}
               axisValueFormatter={axisValueFormatter}
+              allowDecimals={config.metric !== 'count' || config.transform.length > 0}
+              pointAction={canDrillDown ? pointAction : undefined}
               locale={locale}
               labels={{
                 noData: t('chart:noData'),
                 showAll: t('dashboard:widget.showAll'),
                 hideAll: t('dashboard:widget.hideAll'),
+                openRecords: t('dashboard:widget.openRecords'),
               }}
             />
           )}
@@ -717,6 +755,18 @@ export function ChartWidget({
 // ── Helpers ──────────────────────────────────────────────────────────────
 
 const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
+
+function formatRollingRange(range: { from: string; to: string }, locale: string): string {
+  const showDate = range.from.slice(0, 10) !== range.to.slice(0, 10)
+  const format = new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    hourCycle: 'h23',
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(showDate ? { month: '2-digit', day: '2-digit' } : {}),
+  })
+  return `${format.format(new Date(range.from))} — ${format.format(new Date(range.to))} UTC`
+}
 
 /** Compact inline filter input — label is passed as placeholder so no
  *  extra row is needed. Matches the `h-7 text-xs` sizing of toolbar controls. */

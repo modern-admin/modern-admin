@@ -9,6 +9,14 @@
     }
   },
   "resources": {
+    "demoLifecycle": {
+      "label": "Record lifecycle",
+      "properties": {
+        "title": { "label": "Title" },
+        "notes": { "label": "Notes" },
+        "attachment": { "label": "Attachment" }
+      }
+    },
     "demoProbes": {
       "label": "Demo probes",
       "properties": {

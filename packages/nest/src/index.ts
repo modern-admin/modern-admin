@@ -7,6 +7,7 @@ export {
 } from './module.js'
 export { ResourceController } from './resource.controller.js'
 export { ConfigController } from './config.controller.js'
+export { AnalyticsAlertsService } from './analytics-alerts.service.js'
 export { AuthController } from './auth.controller.js'
 export {
   ApiKeysController,
@@ -78,7 +79,12 @@ export {
   type WebhookResponse,
   type WebhooksListResponse,
 } from './webhooks.controller.js'
-export { AllowApiKey, ModernAdminAuthGuard, ModernAdminConfigGuard } from './auth.guard.js'
+export {
+  AllowApiKey,
+  ModernAdminAuthGuard,
+  ModernAdminConfigGuard,
+  TenantEndpoint,
+} from './auth.guard.js'
 export { ModernAdminCacheInterceptor } from './cache.interceptor.js'
 export { NoHttpCache, NO_HTTP_CACHE } from './no-http-cache.js'
 export { MODERN_ADMIN, MODERN_ADMIN_OPTIONS, MODERN_ADMIN_API_KEY_SERVICE } from './tokens.js'
@@ -156,3 +162,10 @@ export {
   type ModernAdminStaticUiOptions,
   type ModernAdminUiRuntimeConfig,
 } from './static-ui.middleware.js'
+
+export type {
+  BackgroundExportOptions,
+  CsvImportResourceOptions,
+  BulkEditOptions,
+  DataTransferOptions,
+} from './data-transfer.types.js'

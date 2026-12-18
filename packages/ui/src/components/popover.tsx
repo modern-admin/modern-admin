@@ -1,7 +1,7 @@
 import * as React from 'react'
 import * as PopoverPrimitive from '@radix-ui/react-popover'
 import { cn } from '../lib/utils.js'
-import { usePortalContainer, useViewportCollisionPadding } from '../lib/floating-layer.js'
+import { useViewportCollisionPadding } from '../lib/floating-layer.js'
 
 export const Popover = PopoverPrimitive.Root
 export const PopoverTrigger = PopoverPrimitive.Trigger
@@ -10,8 +10,7 @@ export const PopoverAnchor = PopoverPrimitive.Anchor
 export interface PopoverContentProps extends React.ComponentPropsWithoutRef<
   typeof PopoverPrimitive.Content
 > {
-  /** Override the portal target. Defaults to the enclosing Dialog/Sheet
-   *  content (so touch-scroll works inside it) or `document.body`. */
+  /** Override the portal target. Defaults to `document.body`. */
   container?: HTMLElement | null
 }
 
@@ -25,10 +24,9 @@ export const PopoverContent = ({
   ...props
 }: React.PropsWithoutRef<PopoverContentProps> &
   React.RefAttributes<React.ElementRef<typeof PopoverPrimitive.Content>>) => {
-  const portalContainer = usePortalContainer()
   const viewportPadding = useViewportCollisionPadding()
   return (
-    <PopoverPrimitive.Portal container={container ?? portalContainer}>
+    <PopoverPrimitive.Portal container={container}>
       <PopoverPrimitive.Content
         ref={ref}
         align={align}

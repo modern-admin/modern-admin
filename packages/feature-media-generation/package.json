@@ -1,6 +1,6 @@
 {
   "name": "@modern-admin/feature-media-generation",
-  "version": "0.16.1",
+  "version": "0.17.1",
   "description": "Configurable record actions for Modern Admin media generation.",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/feature-media-generation#readme",
   "keywords": [

@@ -8,6 +8,9 @@ import type { IRealtimeBus, RealtimeEvent } from '@modern-admin/core'
 export interface SubscriptionFilter {
   resourceId: string
   kind?: RealtimeEvent['kind'] | null
+  tenantId?: string
+  tenantNamespace?: string
+  authorize?: () => Promise<boolean>
 }
 
 export const createRealtimeAsyncIterator = (
@@ -22,6 +25,12 @@ export const createRealtimeAsyncIterator = (
   const subscribed = bus.subscribe((event) => {
     if (closed) return
     if (event.resourceId !== filter.resourceId) return
+    if (
+      event.tenantId !== filter.tenantId ||
+      event.tenantNamespace !== filter.tenantNamespace ||
+      event.audienceUserId
+    )
+      return
     if (filter.kind && event.kind !== filter.kind) return
     const waiter = pending.shift()
     if (waiter) {
@@ -55,6 +64,7 @@ export const createRealtimeAsyncIterator = (
   const teardown = (): IteratorResult<RealtimeEvent> => {
     if (!closed) {
       closed = true
+      queue.length = 0
       if (unsubscribe) unsubscribe()
       while (pending.length > 0) {
         const waiter = pending.shift()!
@@ -65,14 +75,25 @@ export const createRealtimeAsyncIterator = (
   }
 
   const iterator: AsyncIterableIterator<RealtimeEvent> = {
-    next(): Promise<IteratorResult<RealtimeEvent>> {
+    async next(): Promise<IteratorResult<RealtimeEvent>> {
+      let result: IteratorResult<RealtimeEvent>
       if (queue.length > 0) {
-        return Promise.resolve({ value: queue.shift()!, done: false })
+        result = { value: queue.shift()!, done: false }
+      } else if (closed) {
+        return { value: undefined, done: true }
+      } else {
+        result = await new Promise((resolve) => pending.push(resolve))
       }
-      if (closed) {
-        return Promise.resolve({ value: undefined, done: true })
+      if (!result.done && filter.authorize) {
+        try {
+          if (!(await filter.authorize())) return teardown()
+        } catch {
+          return teardown()
+        }
+        const { kind, resourceId, at } = result.value
+        return { value: { kind, resourceId, at }, done: false }
       }
-      return new Promise((resolve) => pending.push(resolve))
+      return result
     },
     return(): Promise<IteratorResult<RealtimeEvent>> {
       return Promise.resolve(teardown())

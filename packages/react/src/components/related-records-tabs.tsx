@@ -116,7 +116,7 @@ export function RelatedRecordsTabs({
           value={active}
           onValueChange={(relatedTab) => updateQuery({ relatedTab })}
         >
-          <TabsList className="h-auto w-full flex-wrap justify-start">
+          <TabsList>
             {tabs.map((r) => {
               const key = `${r.resourceId}::${r.foreignKey}`
               return (

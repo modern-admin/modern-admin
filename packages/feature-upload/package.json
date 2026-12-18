@@ -1,6 +1,6 @@
 {
   "name": "@modern-admin/feature-upload",
-  "version": "0.16.1",
+  "version": "0.17.1",
   "description": "File upload feature plugin for Modern Admin (local + S3 providers).",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/feature-upload#readme",
   "keywords": [
@@ -67,7 +67,8 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@modern-admin/core": "workspace:^"
+    "@modern-admin/core": "workspace:^",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@modern-admin/graphql": "workspace:*",

@@ -153,9 +153,10 @@ export function ChartBuilderDialog({
   const [refresh, setRefresh] = React.useState<NonNullable<ChartDef['refreshSeconds']>>(
     initial?.refreshSeconds ?? 0,
   )
-  const [missing, setMissing] = React.useState<NonNullable<ChartDef['missingValues']>>(
-    initial?.missingValues ?? (initial ? defaultMissing(initial) : 'gap'),
+  const [missingOverride, setMissing] = React.useState<ChartDef['missingValues']>(
+    initial?.missingValues,
   )
+  const missing = missingOverride ?? defaultMissing({ visualisation, metric, step })
   const [thresholds, setThresholds] = React.useState<ChartThresholds | undefined>(
     initial?.thresholds,
   )
@@ -289,7 +290,7 @@ export function ChartBuilderDialog({
       dateField,
       step: usesWholeRange(visualisation) ? 'all' : selectedStep,
       refreshSeconds: refresh,
-      missingValues: usesWholeRange(visualisation) ? undefined : missing,
+      missingValues: usesWholeRange(visualisation) ? undefined : missingOverride,
       thresholds: colors,
       metric,
       width: initial?.width,

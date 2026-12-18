@@ -18,7 +18,7 @@ import { getTableConfig } from 'drizzle-orm/pg-core'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setupDrizzleSystem } from '../src/index.js'
-import { systemTables } from '../src/schema/pg.js'
+import { systemTables, tenantSystemTables } from '../src/schema/pg.js'
 
 interface Call {
   method: string
@@ -244,5 +244,31 @@ describe('schema/pg', () => {
     expect(migration).toContain('duplicate (issuer, accountId) identities')
     expect(migration).toContain('BEGIN;')
     expect(migration).toContain('COMMIT;')
+  })
+})
+
+describe('opt-in organization schema', () => {
+  it('keeps the original tables and queries free of organization columns', async () => {
+    const { db, calls } = fakeDb()
+    const { webhookStore, logStore } = setupDrizzleSystem(db, systemTables)
+    expect(systemTables.maLog).not.toHaveProperty('tenantId')
+    expect(systemTables.maWebhook).not.toHaveProperty('tenantId')
+    await webhookStore.listDeliveries('first')
+    expect(calls.filter((call) => call.method === 'select')).toHaveLength(1)
+    expect(() => webhookStore.forTenant('alpha')).toThrow('tenantId')
+    await expect(logStore.list({ tenantId: 'alpha' })).rejects.toThrow('tenantId')
+  })
+  it('adds columns and indexes only in the tenant schema', async () => {
+    const { db, calls } = fakeDb()
+    const tables = tenantSystemTables()
+    expect(tables.maLog.tenantId.name).toBe('tenant_id')
+    expect(tables.maWebhook.tenantId.name).toBe('tenant_id')
+    const { webhookStore, logStore } = setupDrizzleSystem(db, tables)
+    await logStore.record({ tenantId: 'alpha', resourceId: 'r', action: 'new', at: 10 })
+    expect(calls.find((call) => call.method === 'values')?.args[0]).toMatchObject({
+      tenantId: 'alpha',
+    })
+    await webhookStore.forTenant('alpha').list()
+    expect(calls.find((call) => call.method === 'where')?.args[0]).toBeDefined()
   })
 })

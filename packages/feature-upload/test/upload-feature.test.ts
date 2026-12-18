@@ -3,7 +3,15 @@ import { uploadFeature } from '../src/upload-feature.js'
 import { UploadProviderRegistry } from '../src/registry.js'
 import { PendingUploadsRegistry } from '../src/pending-registry.js'
 import type { IUploadProvider, UploadedFile } from '../src/types.js'
-import type { ActionOptions, ResourceOptions } from '@modern-admin/core'
+import {
+  BaseProperty,
+  BaseResource,
+  MemoryConfigStore,
+  ModernAdmin,
+  type ActionOptions,
+  type ResourceOptions,
+} from '@modern-admin/core'
+import { configureMediaLibrary } from '../src/media-library.js'
 
 // ─── Mock provider ────────────────────────────────────────────────────────────
 
@@ -20,6 +28,53 @@ function makeProvider(overrides: Partial<IUploadProvider> = {}): IUploadProvider
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 const emptyOptions: ResourceOptions = {}
+
+it('validates media providers when resources are added after library setup', () => {
+  const unexpectedIO = async (): Promise<never> => {
+    throw new Error('Resource registration should not access the database')
+  }
+  class Photos extends BaseResource {
+    constructor(private readonly name: string) {
+      super()
+    }
+
+    override id() {
+      return this.name
+    }
+
+    override databaseName() {
+      return 'test'
+    }
+
+    override properties() {
+      return [new BaseProperty({ path: 'image' })]
+    }
+
+    override count = unexpectedIO
+    override find = unexpectedIO
+    override findOne = unexpectedIO
+    override findMany = unexpectedIO
+    override create = unexpectedIO
+    override update = unexpectedIO
+    override delete = unexpectedIO
+  }
+  const admin = new ModernAdmin()
+  configureMediaLibrary(admin, new MemoryConfigStore())
+  const makeResource = (name: string, provider: IUploadProvider) => ({
+    resource: new Photos(name),
+    features: [uploadFeature({ properties: { image: { provider, mediaLibrary: 'photos' } } })],
+  })
+  const provider = makeProvider()
+  admin.registerResources({ resources: [makeResource('gallery', provider)] })
+  expect(() =>
+    admin.registerResources({
+      resources: [makeResource('incompatible', makeProvider())],
+    }),
+  ).toThrow('must share one upload provider')
+  expect(admin.resources.map((resource) => resource.id())).toEqual(['gallery'])
+  admin.registerResources({ resources: [makeResource('album', provider)] })
+  expect(admin.resources.map((resource) => resource.id())).toEqual(['gallery', 'album'])
+})
 
 function makeRecord(params: Record<string, unknown>) {
   return { get: (path: string) => params[path], params }

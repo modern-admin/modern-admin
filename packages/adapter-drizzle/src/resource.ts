@@ -8,6 +8,7 @@ import {
   ilike,
   inArray,
   isNotNull,
+  isNull,
   like,
   lte,
   lt,
@@ -18,6 +19,8 @@ import {
 import {
   BaseRecord,
   BaseResource,
+  RecordNotFoundError,
+  ValidationError,
   buildDisplaySql,
   groupedTimeSeriesSql,
   epochMillisSql,
@@ -147,6 +150,44 @@ export class DrizzleResource extends BaseResource {
     return this._properties.find((p) => p.path() === path) ?? null
   }
 
+  override supportsTenantIsolation(field: string): boolean {
+    const column = findTableColumn(this.table, field)
+    return (
+      column?.name === field &&
+      column.dataType === 'string' &&
+      column.notNull === true &&
+      column.primary !== true
+    )
+  }
+
+  override supportsRecordLifecycle(field: string, kind: 'version' | 'archive'): boolean {
+    const column = findTableColumn(this.table, field)
+    return Boolean(
+      column &&
+      column.primary !== true &&
+      (kind === 'version'
+        ? column.dataType === 'string'
+        : column.notNull !== true && this.property(field)?.type() === 'datetime'),
+    )
+  }
+
+  private scopedWhere(where: unknown): unknown {
+    const owner = this.ownerPredicate()
+    const archive = this.archivePredicate()
+    if (!owner && !archive) return where
+    const ownerColumn = owner && findTableColumn(this.table, owner.field)
+    const archiveColumn = archive && findTableColumn(this.table, archive.field)
+    return and(
+      where as never,
+      owner ? eq(ownerColumn as never, owner.tenantId as never) : undefined,
+      archive
+        ? archive.archived
+          ? isNotNull(archiveColumn as never)
+          : isNull(archiveColumn as never)
+        : undefined,
+    )
+  }
+
   /** Active client: the ambient transaction client when inside `transaction(fn)`. */
   private db(): DrizzleClientLike {
     const store = txStorage.getStore()
@@ -212,7 +253,7 @@ export class DrizzleResource extends BaseResource {
     const rows = (await this.db()
       .select({ value: column })
       .from(this.table)
-      .where(where as unknown)
+      .where(this.scopedWhere(where))
       .groupBy(column as never)
       .orderBy(asc(column as never))
       .limit(limit)) as Array<{ value: unknown }>
@@ -221,7 +262,7 @@ export class DrizzleResource extends BaseResource {
   }
 
   override async count(filter: Filter): Promise<number> {
-    const where = filterToWhere(filter, this.table)
+    const where = this.scopedWhere(filterToWhere(filter, this.table))
     let qb = this.db().select({ value: countFn() }).from(this.table)
     if (where !== undefined) qb = qb.where(where)
     const rows = (await qb) as Array<{ value: number | string }>
@@ -230,11 +271,16 @@ export class DrizzleResource extends BaseResource {
   }
 
   override async find(filter: Filter, options: FindOptions): Promise<BaseRecord[]> {
-    const where = filterToWhere(filter, this.table)
+    const where = this.scopedWhere(filterToWhere(filter, this.table))
     const { limit, offset, orderBy } = findOptionsToDrizzle(options, this.table)
     let qb = this.db().select().from(this.table)
     if (where !== undefined) qb = qb.where(where)
-    if (orderBy !== undefined) qb = qb.orderBy(orderBy)
+    if (orderBy !== undefined) {
+      const tie = options.sort?.tieBreaker
+        ? findTableColumn(this.table, options.sort.tieBreaker)
+        : undefined
+      qb = tie ? qb.orderBy(orderBy, asc(tie as never)) : qb.orderBy(orderBy)
+    }
     if (limit !== undefined) qb = qb.limit(limit)
     if (offset !== undefined) qb = qb.offset(offset)
     const rows = (await qb) as ParamsType[]
@@ -266,7 +312,7 @@ export class DrizzleResource extends BaseResource {
     const rows = (await this.db()
       .select()
       .from(this.table)
-      .where(where as unknown)
+      .where(this.scopedWhere(where))
       .limit(limit)) as ParamsType[]
     return rows.map((row) => new BaseRecord(this.recordParams(row), this))
   }
@@ -275,7 +321,7 @@ export class DrizzleResource extends BaseResource {
     const rows = (await this.db()
       .select()
       .from(this.table)
-      .where(eq(this.idColumn as never, this.castId(id) as never))
+      .where(this.scopedWhere(eq(this.idColumn as never, this.castId(id) as never)))
       .limit(1)) as ParamsType[]
     const row = rows[0]
     return row ? new BaseRecord(this.recordParams(row), this) : null
@@ -287,32 +333,93 @@ export class DrizzleResource extends BaseResource {
     const rows = (await this.db()
       .select()
       .from(this.table)
-      .where(inArray(this.idColumn as never, cast as never))) as ParamsType[]
+      .where(this.scopedWhere(inArray(this.idColumn as never, cast as never)))) as ParamsType[]
     return rows.map((row) => new BaseRecord(this.recordParams(row), this))
   }
 
   override async create(params: ParamsType): Promise<ParamsType> {
-    const rows = await this.db().insert(this.table).values(this.writableData(params)).returning()
-    return this.recordParams((rows[0] ?? {}) as ParamsType)
-  }
-
-  override async update(id: string, params: ParamsType): Promise<ParamsType> {
+    const input = this.tenancy ? await this.tenantWrite(params, true) : params
     const rows = await this.db()
-      .update(this.table)
-      .set(this.writableData(params))
-      .where(eq(this.idColumn as never, this.castId(id) as never))
+      .insert(this.table)
+      .values(this.writableData(this.lifecycleData(input, true)))
       .returning()
     return this.recordParams((rows[0] ?? {}) as ParamsType)
   }
 
+  override async update(id: string, params: ParamsType): Promise<ParamsType> {
+    const input = this.tenancy ? await this.tenantWrite(params) : params
+    const rows = await this.db()
+      .update(this.table)
+      .set(this.writableData(this.lifecycleData(input)))
+      .where(this.scopedWhere(eq(this.idColumn as never, this.castId(id) as never)))
+      .returning()
+    if ((this.tenantContext || this.archivePredicate()) && rows.length === 0)
+      throw new RecordNotFoundError(id, this.id())
+    return this.recordParams((rows[0] ?? {}) as ParamsType)
+  }
+
+  override async updateIf(
+    id: string,
+    params: ParamsType,
+    expected: ParamsType,
+  ): Promise<ParamsType | null> {
+    const input = this.tenancy ? await this.tenantWrite(params) : params
+    const data = this.writableData(this.lifecycleData(input))
+    const checks = Object.entries(expected).map(([field, value]) => {
+      const column = findTableColumn(this.table, field)
+      const key = this.columnKeys.get(field)
+      if (!column || !key || !Object.hasOwn(data, key)) {
+        throw new ValidationError(
+          {},
+          { type: 'invalid', message: 'A proposed value cannot be saved' },
+        )
+      }
+      return value === null ? isNull(column as never) : eq(column as never, value as never)
+    })
+    const rows = (await this.db()
+      .update(this.table)
+      .set(data)
+      .where(this.scopedWhere(and(eq(this.idColumn as never, this.castId(id) as never), ...checks)))
+      .returning()) as ParamsType[]
+    return rows[0] ? this.recordParams(rows[0]) : null
+  }
+
+  private async setArchived(id: string, value: Date | null): Promise<ParamsType> {
+    this.assertMutationAllowed()
+    const rows = await this.db()
+      .update(this.table)
+      .set(this.writableData(this.archiveData(value)))
+      .where(this.scopedWhere(eq(this.idColumn as never, this.castId(id) as never)))
+      .returning()
+    if (!rows[0]) throw new RecordNotFoundError(id, this.id())
+    return this.recordParams(rows[0] as ParamsType)
+  }
+
+  override async restore(id: string): Promise<ParamsType> {
+    return this.forRecycleBin().setArchived(id, null)
+  }
+
   override async delete(id: string): Promise<void> {
-    await this.db()
+    this.assertMutationAllowed()
+    if (this.archivePredicate()) {
+      await this.setArchived(id, new Date())
+      return
+    }
+    const command = this.db()
       .delete(this.table)
-      .where(eq(this.idColumn as never, this.castId(id) as never))
+      .where(this.scopedWhere(eq(this.idColumn as never, this.castId(id) as never)))
+    if (this.tenantContext) {
+      const rows = await command.returning()
+      if (rows.length === 0) throw new RecordNotFoundError(id, this.id())
+    } else {
+      await command
+    }
   }
 
   override async deleteMany(filter: Filter): Promise<number> {
-    const where = filterToWhere(filter, this.table)
+    this.assertMutationAllowed()
+    if (this.archivePredicate()) return super.deleteMany(filter)
+    const where = this.scopedWhere(filterToWhere(filter, this.table))
     const builder = this.db().delete(this.table)
     // `returning()` gives an accurate, driver-agnostic deleted-row count on
     // the dialects this adapter targets (Postgres/SQLite), mirroring the
@@ -334,7 +441,7 @@ export class DrizzleResource extends BaseResource {
     const where = and(
       gte(date as never, query.from as never),
       lt(date as never, query.until as never),
-      filterToWhere(new Filter(query.filters, this), this.table) as never,
+      this.scopedWhere(filterToWhere(new Filter(query.filters, this), this.table)) as never,
     )
     const hour = query.grain === 'hour'
     const fmt = hour ? '%Y-%m-%dT%H' : '%Y-%m-%d'
@@ -385,11 +492,14 @@ export class DrizzleResource extends BaseResource {
   override async aggregateTimeSeries(
     filter: Filter,
     query: TimeSeriesQuery,
+    accessFilter?: Filter,
   ): Promise<TimeSeriesResult> {
-    const series = await this.runTimeSeriesQuery(filter, query)
+    const series = await this.runTimeSeriesQuery(filter, query, accessFilter)
     let previous: TimeSeriesSeries[] | undefined
     if (query.comparePrevious) {
-      previous = (await this.runTimeSeriesQuery(filter, previousTimeSeriesWindow(query))).series
+      previous = (
+        await this.runTimeSeriesQuery(filter, previousTimeSeriesWindow(query), accessFilter)
+      ).series
     }
     return {
       series: series.series,
@@ -401,6 +511,7 @@ export class DrizzleResource extends BaseResource {
   private async runTimeSeriesQuery(
     filter: Filter,
     query: TimeSeriesQuery,
+    accessFilter?: Filter,
   ): Promise<{ series: TimeSeriesSeries[]; sql: string }> {
     const dateCol = findTableColumn(this.table, query.dateField)
     if (!dateCol) {
@@ -437,7 +548,12 @@ export class DrizzleResource extends BaseResource {
       gte(dateCol as never, query.from as never),
       lte(dateCol as never, query.to as never),
     ]
-    const filterWhere = filterToWhere(filter, this.table)
+    const request = filterToWhere(filter, this.table)
+    const filterWhere = this.scopedWhere(
+      accessFilter
+        ? and(request as never, filterToWhere(accessFilter, this.table) as never)
+        : request,
+    )
     if (filterWhere !== undefined) conds.push(filterWhere)
     const where = conds.length === 1 ? conds[0] : and(...(conds as never[]))
 

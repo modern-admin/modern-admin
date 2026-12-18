@@ -2,7 +2,7 @@ import * as React from 'react'
 import * as SelectPrimitive from '@radix-ui/react-select'
 import { Check, ChevronDown, ChevronUp } from 'lucide-react'
 import { cn } from '../lib/utils.js'
-import { usePortalContainer, useViewportCollisionPadding } from '../lib/floating-layer.js'
+import { useViewportCollisionPadding } from '../lib/floating-layer.js'
 
 /**
  * Thin wrapper around `SelectPrimitive.Root` that suppresses the spurious
@@ -114,8 +114,7 @@ export const SelectScrollDownButton = ({
 export interface SelectContentProps extends React.ComponentPropsWithoutRef<
   typeof SelectPrimitive.Content
 > {
-  /** Override the portal target. Defaults to the enclosing Dialog/Sheet
-   *  content (so touch-scroll works inside it) or `document.body`. */
+  /** Override the portal target. Defaults to `document.body`. */
   container?: HTMLElement | null
 }
 
@@ -129,10 +128,9 @@ export const SelectContent = ({
   ...props
 }: React.PropsWithoutRef<SelectContentProps> &
   React.RefAttributes<React.ElementRef<typeof SelectPrimitive.Content>>) => {
-  const portalContainer = usePortalContainer()
   const viewportPadding = useViewportCollisionPadding()
   return (
-    <SelectPrimitive.Portal container={container ?? portalContainer}>
+    <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Content
         ref={ref}
         className={cn(

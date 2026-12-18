@@ -17,6 +17,9 @@ import * as React from 'react'
 import { Field, FieldError, FieldLabel, FormField, InfoTooltip } from '@modern-admin/ui'
 import type { Control } from 'react-hook-form'
 import { PropertyEditor, isGroupPropertyEditor } from '../property-renderer.js'
+import { PermissionsMatrixEditor } from './permissions-matrix-editor.js'
+import { useAdminConfig } from '../hooks.js'
+import { useAdminClient } from '../provider.js'
 import type { PropertyJSON } from '../types.js'
 
 export interface RecordFormFieldProps {
@@ -24,6 +27,7 @@ export interface RecordFormFieldProps {
   property: PropertyJSON
   disabled?: boolean
   resourceId?: string
+  recordId?: string
   /**
    * Distinguishes the ids when two forms with the same properties are on
    * screen at once (e.g. the wizard inside a dialog over the edit page).
@@ -36,6 +40,7 @@ export function RecordFormField({
   property,
   disabled,
   resourceId,
+  recordId,
   idPrefix = 'field',
 }: RecordFormFieldProps): React.ReactElement {
   // `property.path` can contain dots (`meta.title`); ids allow them.
@@ -43,7 +48,17 @@ export function RecordFormField({
   const controlId = base
   const labelId = `${base}-label`
   const errorId = `${base}-error`
-  const isGroup = isGroupPropertyEditor(property)
+  const { data: config } = useAdminConfig()
+  const client = useAdminClient()
+  const isMatrix = Boolean(
+    client.permissionMatrix &&
+    config?.rolesResourceId &&
+    resourceId === config.rolesResourceId &&
+    property.path === 'permissions' &&
+    property.type === 'json' &&
+    !property.components?.edit,
+  )
+  const isGroup = isMatrix || isGroupPropertyEditor(property)
 
   return (
     <FormField
@@ -71,25 +86,37 @@ export function RecordFormField({
                 </span>
               )}
             </FieldLabel>
-            <PropertyEditor
-              ref={field.ref}
-              property={property}
-              value={field.value}
-              onChange={field.onChange}
-              disabled={disabled}
-              resourceId={resourceId}
-              id={controlId}
-              // Deliberately constant, not `error ? errorId : undefined`.
-              // Assistive tech ignores an `aria-describedby` pointing at an
-              // element that is not in the DOM, and this package's own
-              // `FormControl` wires it the same way — whereas a value that
-              // flips with validation state is a prop change, and the
-              // richtext editor rebuilds its Tiptap instance (losing focus
-              // and caret mid-typing) on exactly that.
-              describedBy={errorId}
-              invalid={Boolean(error)}
-              required={property.isRequired}
-            />
+            {isMatrix ? (
+              <PermissionsMatrixEditor
+                control={control}
+                resourceId={resourceId}
+                roleId={recordId}
+                value={field.value}
+                onChange={field.onChange}
+                disabled={disabled || property.isDisabled}
+              />
+            ) : (
+              <PropertyEditor
+                ref={field.ref}
+                property={property}
+                value={field.value}
+                onChange={field.onChange}
+                disabled={disabled}
+                resourceId={resourceId}
+                recordId={recordId}
+                id={controlId}
+                // Deliberately constant, not `error ? errorId : undefined`.
+                // Assistive tech ignores an `aria-describedby` pointing at an
+                // element that is not in the DOM, and this package's own
+                // `FormControl` wires it the same way — whereas a value that
+                // flips with validation state is a prop change, and the
+                // richtext editor rebuilds its Tiptap instance (losing focus
+                // and caret mid-typing) on exactly that.
+                describedBy={errorId}
+                invalid={Boolean(error)}
+                required={property.isRequired}
+              />
+            )}
             {error && (
               <FieldError id={errorId} role="alert">
                 {error}

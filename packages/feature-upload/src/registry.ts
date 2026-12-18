@@ -15,6 +15,7 @@ import type { IUploadProvider } from './types.js'
 /** Everything stored per upload property registration. */
 export interface RegisteredUploadConfig {
   provider: IUploadProvider
+  mediaLibrary?: string
   /** Optional custom key generator (from `UploadPropertyConfig.uploadPath`). */
   uploadPath?: (filename: string) => string
   /** True for multi-file properties — controller will accept N files per request. */

@@ -5,6 +5,7 @@ import { serverPreviousRangeOf } from '../src/dashboard/compare.js'
 import { alignPoints, chartStep, generateBuckets } from '../src/dashboard/time-series.js'
 import {
   availabilityColors,
+  defaultMissing,
   preferredStep,
   stateSegments,
   thresholdColor,
@@ -41,6 +42,17 @@ describe('monitoring values', () => {
     ],
   }
   const buckets = ['a', 'b', 'c', 'd', 'e']
+  it('fills missing counts and sums at minute, hour and day resolution by default', () => {
+    for (const step of ['5m', 'minute', 'hour', 'day'] as const) {
+      for (const metric of ['count', 'sum'] as const) {
+        const missing = defaultMissing({ metric, visualisation: 'area', step })
+        expect(alignPoints(raw, buckets, missing).map((p) => p.value)).toEqual([0, 1, 0, 0, 0])
+      }
+    }
+    expect(defaultMissing({ metric: 'avg', visualisation: 'line', step: 'minute' })).toBe('gap')
+    expect(defaultMissing({ metric: 'last', visualisation: 'line', step: 'minute' })).toBe('gap')
+    expect(defaultMissing({ metric: 'count', visualisation: 'heatmap', step: 'hour' })).toBe('gap')
+  })
   it('keeps zeroes distinct from gaps and only carries observed values forward', () => {
     const points = alignPoints(raw, buckets, 'gap')
     expect(

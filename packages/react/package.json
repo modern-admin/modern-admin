@@ -1,6 +1,6 @@
 {
   "name": "@modern-admin/react",
-  "version": "0.16.1",
+  "version": "0.17.1",
   "description": "React 19 frontend layer for Modern Admin — translation boundary, routing, hooks.",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/react#readme",
   "keywords": [
@@ -58,6 +58,7 @@
     "@a2ui/web_core": "0.18.0",
     "@hookform/resolvers": "7.0.16",
     "@modern-admin/core": "workspace:^",
+    "@modern-admin/documents": "workspace:*",
     "@modern-admin/i18n": "workspace:^",
     "@modern-admin/ui": "workspace:^",
     "@tanstack/react-query": "5.108.7",

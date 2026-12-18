@@ -24,9 +24,13 @@ import type { RoleRow } from '../types.js'
   source: () => adminSource('roles'),
   navigation: { icon: 'KeyRound', group: 'Access Control' },
   properties: {
-    // Stored as JSON; the panel renders a permissions-matrix editor on
-    // top of this. Until Phase 5 ships the bespoke renderer the default
-    // JSON editor is good enough to seed and tweak roles by hand.
+    id: {
+      type: 'string',
+      isVisible: { new: true, edit: false },
+      isDisabled: false,
+      isRequired: true,
+    },
+    // The configured roles resource uses a matrix editor for this JSON field.
     permissions: { type: 'json' },
     // `isBuiltin` is set on seed and never editable through the panel —
     // hide it from create/edit forms; surface it in list/show as a badge.
@@ -34,8 +38,8 @@ import type { RoleRow } from '../types.js'
       type: 'boolean',
       isVisible: { list: true, show: true, edit: false, filter: true },
     },
-    createdAt: { type: 'datetime' },
-    updatedAt: { type: 'datetime' },
+    createdAt: { type: 'datetime', isVisible: { new: false, edit: false } },
+    updatedAt: { type: 'datetime', isVisible: { new: false, edit: false } },
   },
 })
 export class RolesAdminController extends AdminController<RoleRow> {

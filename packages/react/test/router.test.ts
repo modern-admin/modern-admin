@@ -15,6 +15,26 @@ describe('buildHref', () => {
     expect(buildHref({ name: 'list', resourceId: 'users' })).toBe('/resources/users')
   })
 
+  test('round-trips an alternate layout and its month on a saved-view draft', () => {
+    const route = {
+      name: 'list',
+      resourceId: 'posts',
+      viewId: 'editorial',
+      query: { presentation: 'calendar', month: '2026-03', filters: { title: 'news' } },
+    } as const
+    const href = new URL(buildHref(route), 'http://localhost')
+    expect(parseLocation(href.pathname, href.search)).toEqual(route)
+  })
+
+  test('saved view links keep an empty draft distinct from the original view', () => {
+    const viewId = '0193c87a-52f0-7249-b614-09e7de985788'
+    const route = { name: 'list' as const, resourceId: 'users', viewId }
+    const [path, original] = buildHref(route).split('?')
+    const [, draft] = buildHref({ ...route, query: {} }).split('?')
+    expect(parseLocation(path!, original!)).toEqual(route)
+    expect(parseLocation(path!, draft!)).toEqual({ ...route, query: {} })
+  })
+
   test('structured list filters round-trip without delimiter collisions', () => {
     const route: Route = {
       name: 'list',

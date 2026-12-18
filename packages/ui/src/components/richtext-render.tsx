@@ -16,6 +16,9 @@ const proseRenderClass =
   'prose prose-sm max-w-none wrap-anywhere text-foreground prose-headings:text-foreground ' +
   'prose-p:text-foreground prose-strong:text-foreground prose-li:text-foreground ' +
   'prose-code:text-foreground prose-pre:text-foreground prose-pre:bg-muted ' +
+  'prose-code:before:content-none prose-code:after:content-none ' +
+  '[&_code:not(pre_code)]:rounded-sm [&_code:not(pre_code)]:bg-muted ' +
+  '[&_code:not(pre_code)]:px-1 [&_code:not(pre_code)]:py-0.5 ' +
   'prose-blockquote:text-muted-foreground prose-blockquote:border-border ' +
   'prose-a:text-foreground dark:prose-invert'
 

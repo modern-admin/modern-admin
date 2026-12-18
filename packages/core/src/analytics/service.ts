@@ -43,7 +43,10 @@ function options(resource: BaseResource): RollupOptions | undefined {
   return value === true ? {} : rollupOptionsZ.parse(value)
 }
 
-function resolveScope(resource: BaseResource, admin?: CurrentAdmin): AnalyticsScope {
+export function resolveAnalyticsScope(
+  resource: BaseResource,
+  admin?: CurrentAdmin,
+): AnalyticsScope {
   const fn = resource.decorate().options.analytics?.scope
   if (!fn) return { key: 'global', filters: {} }
   const scope = fn(admin)
@@ -71,6 +74,7 @@ function resolveScope(resource: BaseResource, admin?: CurrentAdmin): AnalyticsSc
 
 export class AnalyticsService {
   private charts: ChartDef[] = []
+  private tenantCharts?: (principal: CurrentAdmin) => Promise<ChartDef[]>
   private readonly pending = new Map<string, Promise<TimeSeriesResult | undefined>>()
   private readonly quarantine = new Set<string>()
   private readonly store: IAnalyticsRollupStore
@@ -79,10 +83,38 @@ export class AnalyticsService {
     this.store = admin.options.analyticsRollupStore ?? new MemoryAnalyticsRollupStore()
   }
   get enabled() {
-    return this.admin.resources.some((r) => !!options(r))
+    return this.admin.resources.some(
+      (r) =>
+        (!this.admin.options.tenancy || r.decorate().options.tenancy?.mode !== 'platform') &&
+        !!options(r),
+    )
   }
   setCharts(charts: ChartDef[]) {
     this.charts = charts
+  }
+
+  setTenantChartResolver(resolve: (principal: CurrentAdmin) => Promise<ChartDef[]>) {
+    this.tenantCharts = resolve
+  }
+
+  private chartDefinitions(
+    resource: BaseResource,
+    opt: RollupOptions,
+    now: number,
+    principal?: CurrentAdmin,
+  ) {
+    if (!this.admin.options.tenancy) return definitions(resource, opt, this.charts, now)
+    return this.tenantDefinitions(resource, opt, now, principal)
+  }
+
+  private async tenantDefinitions(
+    resource: BaseResource,
+    opt: RollupOptions,
+    now: number,
+    principal?: CurrentAdmin,
+  ) {
+    const charts = principal ? await this.tenantCharts?.(principal) : undefined
+    return definitions(resource, opt, charts ?? [], now)
   }
 
   private async plan(
@@ -97,7 +129,15 @@ export class AnalyticsService {
     const definition = { dateField, dimensions, field, filters: { ...filters, ...scope.filters } }
     const identity = {
       resource: resource.decorate().id,
-      scopeHash: await hash(scope),
+      scopeHash: await hash(
+        resource.tenantContext
+          ? [
+              this.admin.options.tenancy?.namespace ?? this.admin.rootPath,
+              resource.tenantContext,
+              scope,
+            ]
+          : scope,
+      ),
       definitionHash: await hash([1, resource.databaseName(), opt.version, definition]),
     }
     return {
@@ -120,12 +160,19 @@ export class AnalyticsService {
     query: TimeSeriesQuery,
     currentAdmin?: CurrentAdmin,
   ): Promise<TimeSeriesResult> {
+    if (this.admin.options.tenancy) {
+      currentAdmin = await this.admin.resolveTenantPrincipal(currentAdmin)
+      resource = this.admin.resourceForPrincipal(resource.decorate().id, currentAdmin)
+    }
     const opt = options(resource)
-    const scope = resolveScope(resource, currentAdmin)
+    const scope = resolveAnalyticsScope(resource, currentAdmin)
     const scoped = Object.keys(scope.filters).length
       ? new Filter({ ...filter.toJSON(), ...scope.filters }, resource)
       : filter
-    const direct = () => resource.aggregateTimeSeries(scoped, query)
+    const direct = () =>
+      this.admin.options.tenancy && Object.keys(scope.filters).length
+        ? resource.aggregateTimeSeries(filter, query, new Filter(scope.filters, resource))
+        : resource.aggregateTimeSeries(scoped, query)
     const id = resource.decorate().id
     const now = Date.now()
     const span = +query.to - +query.from
@@ -141,7 +188,7 @@ export class AnalyticsService {
     if (!date?.isStored() || date.isArray() || !['date', 'datetime'].includes(date.type()))
       return direct()
     if (Object.keys(scope.filters).some((path) => filter.get(path))) return direct()
-    const candidates = definitions(resource, opt, this.charts, now)
+    const candidates = await this.chartDefinitions(resource, opt, now, currentAdmin)
     // Plain totals are bounded by the schema and useful before a dashboard is saved.
     const group = query.groupBy ? resource.property(query.groupBy) : undefined
     const bounded =
@@ -279,15 +326,19 @@ export class AnalyticsService {
     currentAdmin?: CurrentAdmin,
     interval?: { from: Date; until: Date },
   ) {
+    if (this.admin.options.tenancy) {
+      currentAdmin = await this.admin.resolveTenantPrincipal(currentAdmin)
+      resource = this.admin.resourceForPrincipal(resource.decorate().id, currentAdmin)
+    }
     const opt = options(resource)
     const stats: ReadStats = { cached: 0, computed: 0 }
     if (!opt || !resource.aggregateRollup) return stats
-    const scope = resolveScope(resource, currentAdmin)
+    const scope = resolveAnalyticsScope(resource, currentAdmin)
     const now = Date.now()
     const id = resource.decorate().id
     if (this.quarantine.has(id)) await this.drop(id)
     const version = await this.store.version(id)
-    const plans = definitions(resource, opt, this.charts, now)
+    const plans = await this.chartDefinitions(resource, opt, now, currentAdmin)
     if (interval && opt.mode !== 'manual') {
       for (const field of resource.properties()) {
         if (!field.isStored() || !['date', 'datetime'].includes(field.type())) continue
@@ -323,6 +374,8 @@ export class AnalyticsService {
       try {
         const opt = options(resource)
         if (!opt) continue
+        if (this.admin.options.tenancy && resource.decorate().options.tenancy?.mode === 'platform')
+          continue
         const id = resource.decorate().id
         const today = new Intl.DateTimeFormat('en-CA', { timeZone: opt.timezone ?? 'UTC' }).format(
           now,
@@ -342,7 +395,20 @@ export class AnalyticsService {
           )
           this.reconciled.set(id, today)
         }
-        if (resource.decorate().options.analytics?.scope) {
+        if (this.admin.options.tenancy) {
+          for (const {
+            principal,
+            tenantId,
+          } of (await this.admin.options.analyticsTenantPrincipals?.(id)) ?? []) {
+            try {
+              const verified = await this.admin.resolveTenantPrincipal(principal, tenantId)
+              if (await this.admin.canAccess(id, 'list', verified))
+                await this.warm(resource, verified)
+            } catch (error) {
+              if (!(error instanceof ForbiddenError)) throw error
+            }
+          }
+        } else if (resource.decorate().options.analytics?.scope) {
           for (const principal of (await this.admin.options.analyticsPrincipals?.(id)) ?? [])
             await this.warm(resource, principal)
         } else await this.warm(resource)

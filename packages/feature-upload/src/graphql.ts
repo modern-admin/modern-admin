@@ -38,9 +38,10 @@ import {
 } from '@modern-admin/graphql'
 import { ForbiddenError, ResourceNotFoundError } from '@modern-admin/core'
 import { UploadProviderRegistry } from './registry.js'
-import { PendingUploadsRegistry } from './pending-registry.js'
+import { sharedPendingUploads } from './shared-pending-uploads.js'
 import { isUnsafeKey, sanitizeFilename } from './path-safety.js'
 import { mimeMatches } from './mime.js'
+import { isMediaLibraryKey } from './media-library.js'
 import type { UploadedFileInfo } from './types.js'
 
 /** Default TTL for pending upload entries, mirrored from the controller. */
@@ -109,7 +110,10 @@ export function uploadGraphqlExtension(
             const computedKey = registered.uploadPath
               ? registered.uploadPath(originalName)
               : undefined
-            if (computedKey !== undefined && isUnsafeKey(computedKey)) {
+            if (
+              computedKey !== undefined &&
+              (isUnsafeKey(computedKey) || isMediaLibraryKey(computedKey))
+            ) {
               throw new Error('Computed upload key is not allowed')
             }
             const key = await registered.provider.upload(
@@ -121,7 +125,7 @@ export function uploadGraphqlExtension(
               },
               computedKey,
             )
-            PendingUploadsRegistry.track(key, providerId, ttlMs)
+            await sharedPendingUploads(ctx.admin)?.track(key, providerId, ttlMs)
             const url = await registered.provider.getUrl(key)
             const info: UploadedFileInfo = {
               key,
@@ -152,9 +156,9 @@ export function uploadGraphqlExtension(
             // Validate the resource/field exists & is upload-enabled. Mirrors
             // the REST controller's check — prevents leaking arbitrary
             // resource ids to authenticated clients.
-            resolveProperty(ctx, resourceId, field)
-            if (isUnsafeKey(key)) return false
-            return PendingUploadsRegistry.cancel(key)
+            const { providerId } = resolveProperty(ctx, resourceId, field)
+            if (isUnsafeKey(key) || isMediaLibraryKey(key)) return false
+            return (await sharedPendingUploads(ctx.admin)?.cancel(key, providerId)) ?? false
           },
         },
       },

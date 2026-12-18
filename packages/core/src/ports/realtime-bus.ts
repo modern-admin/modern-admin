@@ -6,6 +6,8 @@
 export interface RealtimeEvent {
   kind: 'created' | 'updated' | 'deleted' | 'taskUpdated'
   resourceId: string
+  tenantId?: string
+  tenantNamespace?: string
   recordId?: string
   /** Optional snapshot of the record params after the mutation. */
   record?: Record<string, unknown>

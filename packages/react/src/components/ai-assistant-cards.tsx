@@ -50,12 +50,14 @@ import {
 import { downloadText } from '../export.js'
 import { useI18n } from '../i18n.js'
 import { useAdminClient } from '../provider.js'
+import { AssistantDocumentCard } from './ai-assistant-document.js'
 
 interface Props {
   taskId: string
   presentation?: AssistantPresentation
   enabled: boolean
   onReply: (message: string, answer: AssistantAnswer) => void
+  onEditDocument: (message: string) => void
 }
 
 function Questions({
@@ -182,7 +184,11 @@ function Questions({
   )
 }
 
-function Content({ block }: { block: Exclude<AssistantBlock, AssistantInput> }) {
+function Content({
+  block,
+}: {
+  block: Exclude<AssistantBlock, AssistantInput | { kind: 'document' }>
+}) {
   const { t, locale } = useI18n()
   if (block.kind === 'markdown') {
     const size = new Intl.NumberFormat(locale, { style: 'unit', unit: 'byte' }).format(block.bytes)
@@ -319,9 +325,12 @@ function Content({ block }: { block: Exclude<AssistantBlock, AssistantInput> }) 
   )
 }
 
-const CardsContext = React.createContext<{ blocks: AssistantBlock[]; enabled: boolean } | null>(
-  null,
-)
+const CardsContext = React.createContext<{
+  blocks: AssistantBlock[]
+  enabled: boolean
+  taskId: string
+  onEditDocument: Props['onEditDocument']
+} | null>(null)
 const stack = createBinderlessComponentImplementation(
   {
     name: 'AssistantStack',
@@ -346,7 +355,7 @@ function component(name: AssistantBlock['kind']) {
         : CommonSchemas.Checkable.pick({}),
     },
     function Block({ context }) {
-      const { blocks, enabled } = React.useContext(CardsContext)!
+      const { blocks, enabled, taskId, onEditDocument } = React.useContext(CardsContext)!
       const node = context.componentModel
       const block = blocks.find((_, index) => node.id === 'block' + index)
       if (!block || block.kind !== name) return null
@@ -369,6 +378,12 @@ function component(name: AssistantBlock['kind']) {
         >
           {block.kind === 'form' || block.kind === 'choice' ? (
             <Questions input={block} enabled={enabled} submit={submit} />
+          ) : block.kind === 'document' ? (
+            <AssistantDocumentCard
+              document={block.document}
+              taskId={taskId}
+              onEdit={onEditDocument}
+            />
           ) : (
             <Content block={block} />
           )}
@@ -378,32 +393,45 @@ function component(name: AssistantBlock['kind']) {
   )
 }
 
+const components = [
+  stack,
+  component('form'),
+  component('choice'),
+  component('summary'),
+  component('steps'),
+  component('notice'),
+  component('metric'),
+  component('chart'),
+  component('table'),
+  component('markdown'),
+]
 const catalog = new Catalog(
   'https://modern-admin.dev/a2ui/assistant/v1.json',
   '1.0',
-  [
-    stack,
-    component('form'),
-    component('choice'),
-    component('summary'),
-    component('steps'),
-    component('notice'),
-    component('metric'),
-    component('chart'),
-    component('table'),
-    component('markdown'),
-  ],
+  components,
+  [],
+)
+const documentCatalog = new Catalog(
+  'https://modern-admin.dev/a2ui/documents/v1.json',
+  '1.0',
+  [...components, component('document')],
   [],
 )
 
 function buildPresentation(data: AssistantPresentation, taskId: string) {
-  const processor = new MessageProcessor([catalog])
+  const processor = new MessageProcessor([catalog, documentCatalog])
   const errors = processor.processMessagesWithErrors(data.messages)
   const surface = errors.length ? undefined : processor.model.surfacesMap.get(taskId)
   return { data, surface, processor }
 }
 
-export default function AssistantCards({ presentation, taskId, enabled, onReply }: Props) {
+export default function AssistantCards({
+  presentation,
+  taskId,
+  enabled,
+  onReply,
+  onEditDocument,
+}: Props) {
   const client = useAdminClient()
   const { t } = useI18n()
   const history = useQuery({
@@ -453,7 +481,7 @@ export default function AssistantCards({ presentation, taskId, enabled, onReply 
     )
   if (!data || !view?.surface || data !== view.data) return <Spinner />
   return (
-    <CardsContext.Provider value={{ blocks: data.blocks, enabled }}>
+    <CardsContext.Provider value={{ blocks: data.blocks, enabled, taskId, onEditDocument }}>
       <A2uiSurface surface={view.surface} />
     </CardsContext.Provider>
   )

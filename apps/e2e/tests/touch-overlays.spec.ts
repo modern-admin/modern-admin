@@ -138,7 +138,7 @@ test.describe('Touch overlays (375px)', () => {
   test('a hint inside a modal stays open and does not close the editor', async ({ page }) => {
     const dialog = await openWebhookEditor(page)
     const trigger = dialog.getByRole('button', { name: 'Signing secret', exact: true })
-    const hint = dialog.getByRole('dialog', { name: 'Signing secret', exact: true })
+    const hint = page.getByRole('dialog', { name: 'Signing secret', exact: true })
     await trigger.tap()
     await expect(hint).toBeVisible()
     await expect(trigger).toBeFocused()

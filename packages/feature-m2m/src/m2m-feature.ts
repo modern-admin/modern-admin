@@ -30,6 +30,7 @@
  */
 
 import {
+  type ActionContext,
   type ActionRequest,
   type ActionResponse,
   appendAfterHook,
@@ -37,11 +38,13 @@ import {
   type BaseResource,
   type FeatureFn,
   Filter,
+  ForbiddenError,
   type ListActionResponse,
   type ModernAdmin,
   type ParamsType,
   type RecordActionResponse,
   type ResourceOptions,
+  ValidationError,
 } from '@modern-admin/core'
 import {
   type M2MCustomData,
@@ -62,6 +65,18 @@ type HookFn = (
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 const ctxAdmin = (context: unknown): ModernAdmin => (context as { admin: ModernAdmin }).admin
+
+const scopedResource = (context: ActionContext, id: string): BaseResource =>
+  context.tenant
+    ? context.admin.resourceForPrincipal(id, context.currentAdmin)
+    : context.admin.findResource(id)
+
+const referenceRecords = async (context: ActionContext, resource: BaseResource, ids: string[]) =>
+  context.tenant
+    ? (
+        await context.admin.loadReferences(resource.decorate().id, ids, context.currentAdmin)
+      ).values()
+    : resource.findMany(ids)
 
 const JUNCTION_PAGE_SIZE = 1_000
 
@@ -216,27 +231,36 @@ const applyDiff = async (
 
 const hydrateRecordParams = async (
   rec: { id: string; params: Record<string, unknown>; populated: Record<string, unknown> },
-  admin: ModernAdmin,
+  context: ActionContext,
   relation: M2MRelation,
 ): Promise<void> => {
   const { property, through, localKey, foreignKey, reference, extraFields = [] } = relation
   let junction: BaseResource
   let referenceResource: BaseResource
   try {
-    junction = admin.findResource(through)
-    referenceResource = admin.findResource(reference)
+    junction = scopedResource(context, through)
+    referenceResource = scopedResource(context, reference)
   } catch {
     rec.params[property] = []
     return
   }
   const rows = await junctionRowsForParent(junction, localKey, rec.id)
   const items = rows.map((r) => buildItem(r, foreignKey, extraFields))
-  rec.params[property] = items
-  if (items.length === 0) return
-  const refRecords = await referenceResource.findMany(items.map((i) => i.id))
+  if (items.length === 0) {
+    rec.params[property] = []
+    return
+  }
+  const refRecords = await referenceRecords(
+    context,
+    referenceResource,
+    items.map((i) => i.id),
+  )
   for (const ref of refRecords) {
     rec.populated[`${property}.${ref.id()}`] = ref.toJSON()
   }
+  rec.params[property] = context.tenant
+    ? items.filter((item) => Object.hasOwn(rec.populated, `${property}.${item.id}`))
+    : items
 }
 
 /**
@@ -257,7 +281,7 @@ const hydrateListRecords = async (
     params: Record<string, unknown>
     populated: Record<string, unknown>
   }>,
-  admin: ModernAdmin,
+  context: ActionContext,
   relation: M2MRelation,
 ): Promise<void> => {
   if (records.length === 0) return
@@ -265,8 +289,8 @@ const hydrateListRecords = async (
   let junction: BaseResource
   let referenceResource: BaseResource
   try {
-    junction = admin.findResource(through)
-    referenceResource = admin.findResource(reference)
+    junction = scopedResource(context, through)
+    referenceResource = scopedResource(context, reference)
   } catch {
     for (const rec of records) rec.params[property] = []
     return
@@ -301,7 +325,7 @@ const hydrateListRecords = async (
 
   // Single batch fetch of all referenced records across the page.
   const refRecords = allForeignIds.size
-    ? await referenceResource.findMany(Array.from(allForeignIds))
+    ? await referenceRecords(context, referenceResource, Array.from(allForeignIds))
     : []
   const refJsonById = new Map<string, ReturnType<BaseRecord['toJSON']>>()
   for (const ref of refRecords) {
@@ -310,7 +334,7 @@ const hydrateListRecords = async (
 
   for (const rec of records) {
     const items = itemsByParent.get(String(rec.id)) ?? []
-    rec.params[property] = items
+    rec.params[property] = context.tenant ? items.filter((item) => refJsonById.has(item.id)) : items
     for (const it of items) {
       const json = refJsonById.get(it.id)
       if (json) rec.populated[`${property}.${it.id}`] = json
@@ -323,14 +347,14 @@ const hydrateListRecords = async (
 const buildReadHook =
   (relation: M2MRelation): HookFn =>
   async (response, request, context) => {
-    const admin = ctxAdmin(context)
+    const scoped = context as ActionContext
     const list = response as ListActionResponse
     const single = response as RecordActionResponse
     if (Array.isArray(list.records)) {
       // Batched: 2 SQL per relation regardless of page size.
-      await hydrateListRecords(list.records, admin, relation)
+      await hydrateListRecords(list.records, scoped, relation)
     } else if (single.record) {
-      await hydrateRecordParams(single.record, admin, relation)
+      await hydrateRecordParams(single.record, scoped, relation)
     }
     return response
   }
@@ -338,6 +362,7 @@ const buildReadHook =
 const buildWriteHook =
   (relation: M2MRelation): HookFn =>
   async (response, request, context) => {
+    const scoped = context as ActionContext
     // Both `new` (POST) and `edit` (PATCH) need diff application; only the
     // GET-rendered form variants and DELETE should be ignored here.
     if (request.method !== 'post' && request.method !== 'patch') return response
@@ -347,15 +372,26 @@ const buildWriteHook =
     if (incoming === undefined) {
       // Property absent from payload → no change. Still hydrate so the
       // response reflects the persisted state.
-      await hydrateRecordParams(single.record, ctxAdmin(context), relation)
+      await hydrateRecordParams(single.record, scoped, relation)
       return response
     }
     const admin = ctxAdmin(context)
     let junction: BaseResource
     try {
-      junction = admin.findResource(relation.through)
-    } catch {
+      junction = scopedResource(scoped, relation.through)
+    } catch (error) {
+      if (scoped.tenant) throw error
       return response
+    }
+    if (scoped.tenant) {
+      if (!junction.tenantContext) throw new ForbiddenError()
+      const ids = [...new Set(incoming.map((item) => item.id))]
+      const visible = await admin.loadReferences(relation.reference, ids, scoped.currentAdmin)
+      if (ids.some((id) => !visible.has(id))) {
+        throw new ValidationError({
+          [relation.property]: { type: 'foreignKey', message: 'Related record not found' },
+        })
+      }
     }
     const parentResource = (context as { resource: BaseResource }).resource
     // Atomicity holds when parent and junction share one DB client: the
@@ -376,21 +412,28 @@ const buildWriteHook =
     // junction resource's own response caches — and those of any other
     // resource hydrating from it — must be dropped here. The parent's
     // caches are re-invalidated centrally after all after-hooks run.
-    await admin.invalidateResourceCaches(relation.through)
-    await hydrateRecordParams(single.record, admin, relation)
+    const invalidate = () =>
+      admin.invalidateResourceCaches(relation.through, [], undefined, scoped.tenant)
+    if (scoped.afterCommit) scoped.afterCommit(invalidate)
+    else await invalidate()
+    await hydrateRecordParams(single.record, scoped, relation)
     return response
   }
 
 const buildDeleteHook =
   (relation: M2MRelation): HookFn =>
   async (response, request, context) => {
+    if ((context as ActionContext | undefined)?.resource?._decorated?.options.recycleBin)
+      return response
     const id = request.params.recordId
     if (!id) return response
     const admin = ctxAdmin(context)
+    const scoped = context as ActionContext
     let junction: BaseResource
     try {
-      junction = admin.findResource(relation.through)
-    } catch {
+      junction = scopedResource(scoped, relation.through)
+    } catch (error) {
+      if (scoped.tenant) throw error
       return response
     }
     // Bulk-delete via the resource contract: production adapters collapse
@@ -401,7 +444,10 @@ const buildDeleteHook =
     if (deleted > 0) {
       // Direct junction writes bypass `invoke` — drop the junction's own
       // response caches (and its dependents') explicitly.
-      await admin.invalidateResourceCaches(relation.through)
+      const invalidate = () =>
+        admin.invalidateResourceCaches(relation.through, [], undefined, scoped.tenant)
+      if (scoped.afterCommit) scoped.afterCommit(invalidate)
+      else await invalidate()
     }
     return response
   }

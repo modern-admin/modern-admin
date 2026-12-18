@@ -27,3 +27,65 @@ Setup guides, architecture, and usage examples live in the
 ## License
 
 [MIT](https://github.com/modern-admin/modern-admin/blob/main/LICENSE) © Modern Admin
+
+## Pending uploads across replicas
+
+Configure every replica with the same persistent config store and the same
+upload providers.
+
+```ts
+ModernAdminUploadModule.forRoot({ pendingStore: system.configStore })
+```
+
+The store must implement atomic `compareAndSet`. Both built-in database config
+stores implement it. A GraphQL-only host can register the same storage with
+`configurePendingUploads(admin, system.configStore)` and schedule
+`new SharedPendingUploads(system.configStore).sweep()` on a timer.
+
+Use unique storage keys and an idempotent provider delete. The registry protects
+keys before a normal create or edit writes them. If a form submission fails
+after claiming a key, the cleanup job retains the file because the database
+write may already have committed. For deployments with a single instance,
+`acknowledgeSingleInstance: true` enables an in-memory registry. With neither
+option, automatic orphan deletion and pending-file cancellation are disabled.
+
+During an upgrade, stop the old process-local sweepers before serving uploads
+through the new shared registry. The previous registry exists only in each
+process and cannot be migrated into the shared store.
+
+## Shared media library
+
+Give compatible upload properties the same library name and provider instance.
+Use a persistent config store for the catalog and share it across replicas
+along with the file storage.
+
+```ts
+ModernAdminUploadModule.forRoot({
+  pendingStore: system.configStore,
+  mediaLibraryStore: system.configStore,
+})
+
+uploadFeature({
+  properties: {
+    thumbnail: { provider, mediaLibrary: 'catalog', mimeTypes: ['image/*'] },
+    gallery: { provider, mediaLibrary: 'catalog', mimeTypes: ['image/*'], isArray: true },
+  },
+})
+```
+
+In the React form, open **Media library** to upload once and select that file
+in any compatible field. Editors share a catalog across resources when the
+library name matches. Browsing and uploading require permission to create the
+target record or edit the existing record and access to the target field.
+Use distinct library names for applications that share a config store.
+
+The field stores the shared storage key. **Check usage** counts current
+record field references visible to the requesting editor, with one reference
+per field on each record. It reads the configured resources on demand.
+Library files are retained independently of records, including after the last
+reference is removed. Use **Upload to library** to add files to the catalog.
+Existing files and ordinary field uploads follow their existing lifecycle.
+
+The library uses the reserved `modern-admin-media/` key prefix. Providers must
+honor the supplied storage key. The catalog and picker are available with the
+Nest REST transport for single-organization deployments.

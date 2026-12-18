@@ -18,15 +18,17 @@ import {
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
 import {
   webhookZ,
+  uuidv7,
   type CurrentAdmin,
   type Webhook,
   type WebhookDelivery,
   type WebhookInput,
+  type ModernAdmin,
 } from '@modern-admin/core'
 import { z } from 'zod'
-import { ModernAdminAuthGuard } from './auth.guard.js'
+import { ModernAdminAuthGuard, TenantEndpoint } from './auth.guard.js'
 import type { ModernAdminModuleOptions } from './module.js'
-import { MODERN_ADMIN_OPTIONS } from './tokens.js'
+import { MODERN_ADMIN, MODERN_ADMIN_OPTIONS } from './tokens.js'
 
 interface AdminRequest {
   currentAdmin?: CurrentAdmin
@@ -54,24 +56,27 @@ export interface WebhookDeliveriesResponse {
 @ApiCookieAuth('session')
 @Controller('admin/api/webhooks')
 @UseGuards(ModernAdminAuthGuard)
+@TenantEndpoint()
 export class WebhooksController {
   constructor(
     @Optional()
     @Inject(MODERN_ADMIN_OPTIONS)
     private readonly options?: ModernAdminModuleOptions,
+    @Optional() @Inject(MODERN_ADMIN) private readonly admin?: ModernAdmin,
   ) {}
 
   @Get()
   async list(@Req() req: AdminRequest): Promise<WebhooksListResponse> {
     this.assertAllowed(req.currentAdmin)
-    return { webhooks: await this.requireStore().list() }
+    return { webhooks: await this.requireStore(req.currentAdmin).list() }
   }
 
   @Post()
   async create(@Body() body: unknown, @Req() req: AdminRequest): Promise<WebhookResponse> {
     this.assertAllowed(req.currentAdmin)
     const input = inputZ.parse(body) as WebhookInput
-    return { webhook: await this.requireStore().create(input) }
+    await this.assertResource(input.resourceId, req.currentAdmin)
+    return { webhook: await this.requireStore(req.currentAdmin).create(input) }
   }
 
   @Patch(':id')
@@ -82,7 +87,8 @@ export class WebhooksController {
   ): Promise<WebhookResponse> {
     this.assertAllowed(req.currentAdmin)
     const patch = patchZ.parse(body) as Partial<WebhookInput>
-    const store = this.requireStore()
+    await this.assertResource(patch.resourceId, req.currentAdmin)
+    const store = this.requireStore(req.currentAdmin)
     if (!(await store.get(id))) throw new NotFoundException('Webhook not found')
     return { webhook: await store.update(id, patch) }
   }
@@ -90,7 +96,7 @@ export class WebhooksController {
   @Delete(':id')
   async delete(@Param('id') id: string, @Req() req: AdminRequest): Promise<{ success: true }> {
     this.assertAllowed(req.currentAdmin)
-    const store = this.requireStore()
+    const store = this.requireStore(req.currentAdmin)
     if (!(await store.get(id))) throw new NotFoundException('Webhook not found')
     await store.delete(id)
     return { success: true }
@@ -103,7 +109,7 @@ export class WebhooksController {
     @Req() req: AdminRequest,
   ): Promise<WebhookDeliveriesResponse> {
     this.assertAllowed(req.currentAdmin)
-    const store = this.requireStore()
+    const store = this.requireStore(req.currentAdmin)
     if (!(await store.get(id))) throw new NotFoundException('Webhook not found')
     const query = deliveriesQueryZ.parse(rawQuery)
     return { deliveries: await store.listDeliveries(id, query.limit ?? 50) }
@@ -112,15 +118,23 @@ export class WebhooksController {
   @Post(':id/test')
   async test(@Param('id') id: string, @Req() req: AdminRequest): Promise<{ success: true }> {
     this.assertAllowed(req.currentAdmin)
-    const store = this.requireStore()
+    const store = this.requireStore(req.currentAdmin)
     const webhook = await store.get(id)
     if (!webhook) throw new NotFoundException('Webhook not found')
     const payload = {
-      id: `webhook.test:${webhook.id}:${new Date().toISOString()}`,
+      id: uuidv7(),
       event: 'webhook.test',
       webhookId: webhook.id,
     }
-    if (this.options?.webhookDispatcher) {
+    const tenantId = this.admin?.tenantContext(req.currentAdmin)?.tenantId
+    if (tenantId && this.options?.tenantWebhookDispatcher) {
+      await this.options.tenantWebhookDispatcher.enqueue({
+        tenantId,
+        webhookId: webhook.id,
+        event: 'webhook.test',
+        payload,
+      })
+    } else if (!tenantId && this.options?.webhookDispatcher) {
       await this.options.webhookDispatcher.enqueue({
         webhookId: webhook.id,
         event: 'webhook.test',
@@ -138,16 +152,35 @@ export class WebhooksController {
     return { success: true }
   }
 
-  private requireStore(): NonNullable<ModernAdminModuleOptions['webhookStore']> {
+  private requireStore(
+    principal?: CurrentAdmin,
+  ): NonNullable<ModernAdminModuleOptions['webhookStore']> {
     const store = this.options?.webhookStore
     if (!store) throw new NotImplementedException('Webhook store is not configured')
+    if (this.admin?.options.tenancy) {
+      const tenant = this.admin.tenantContext(principal)
+      if (!tenant) throw new ForbiddenException()
+      if (!store.forTenant)
+        throw new NotImplementedException('Webhook store does not support organization scope')
+      return store.forTenant(tenant.tenantId)
+    }
     return store
+  }
+
+  private async assertResource(resourceId: string | null | undefined, principal?: CurrentAdmin) {
+    if (
+      resourceId &&
+      this.admin?.options.tenancy &&
+      !(await this.admin.canAccess(resourceId, 'list', principal))
+    )
+      throw new ForbiddenException()
   }
 
   private assertAllowed(admin: CurrentAdmin | undefined): void {
     const role = admin?.role
-    if (role === undefined) return
+    if (role === undefined && !this.admin?.options.tenancy) return
     const allowed = this.options?.webhookRoles ?? ['admin']
-    if (!allowed.includes(String(role))) throw new ForbiddenException('Webhooks are not available')
+    if (!role || !allowed.includes(String(role)))
+      throw new ForbiddenException('Webhooks are not available')
   }
 }

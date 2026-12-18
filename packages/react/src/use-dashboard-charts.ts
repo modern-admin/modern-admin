@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   EMPTY_DASHBOARD,
   dashboardBlobZ,
@@ -10,7 +10,12 @@ import {
   type IDashboardStore,
 } from '@modern-admin/core'
 import { readingOrder, type Tile } from './dashboard/layout.js'
-import type { IAdminClient, TimeSeriesMetric, TimeSeriesStep } from './client.js'
+import {
+  AdminApiError,
+  type IAdminClient,
+  type TimeSeriesMetric,
+  type TimeSeriesStep,
+} from './client.js'
 
 const STORAGE_PREFIX = 'modern-admin:dashboard:v1:'
 const ANON_USER = '__anon__'
@@ -54,24 +59,39 @@ const defaultStore = new LocalStorageDashboardStore()
 /**
  * Server-backed `IDashboardStore` that persists the shared dashboard layout
  * via `GET/PUT /admin/api/dashboard`. Requires `configStore` to be wired in
- * `ModernAdminModule.forRoot()`. Falls back gracefully when the endpoint
- * returns an empty dashboard (e.g. first load or missing configStore).
+ * `ModernAdminModule.forRoot()` with atomic compare-and-set support.
  */
 export class ServerDashboardStore implements IDashboardStore {
   constructor(private readonly client: IAdminClient) {}
 
+  private revision?: string
+  private loadSequence = 0
+  private pending?: Promise<void>
+
   async load(_userId: string): Promise<DashboardBlob> {
-    try {
-      const res = await this.client.loadDashboard()
-      return res.dashboard
-    } catch {
-      return EMPTY_DASHBOARD
-    }
+    const sequence = ++this.loadSequence
+    await this.pending?.catch(() => undefined)
+    if (sequence === this.loadSequence) this.revision = undefined
+    const response = await this.client.loadDashboard()
+    if (sequence === this.loadSequence) this.revision = response.revision ?? undefined
+    return response.dashboard
   }
 
   async save(_userId: string, blob: DashboardBlob): Promise<void> {
-    const result = await this.client.saveDashboard(blob)
-    if (!result.ok) throw new Error('Dashboard save failed')
+    if (this.pending) throw new Error('Dashboard save already in progress')
+    const revision = this.revision
+    if (!revision) throw new AdminApiError(503, 'Dashboard storage is unavailable')
+    const write = async () => {
+      const result = await this.client.saveDashboard(blob, revision)
+      if (!result.ok || !result.revision) throw new Error('Dashboard save failed')
+      this.revision = result.revision
+    }
+    this.pending = write()
+    try {
+      await this.pending
+    } finally {
+      this.pending = undefined
+    }
   }
 }
 
@@ -134,6 +154,8 @@ export interface UseDashboardChartsResult {
   groups: ChartGroup[]
   /** True until the initial load has resolved (relevant for async stores). */
   isLoading: boolean
+  persistenceError: 'load' | 'save' | 'conflict' | 'unavailable' | null
+  reload(): void
   /** Append a new chart. Auto-assigns to the first group when groups exist and no `groupId` is provided. */
   addChart(input: ChartDefInput): void
   updateChart(id: string, input: ChartDefInput): void
@@ -161,27 +183,41 @@ export function useDashboardCharts(options: UseDashboardChartsOptions): UseDashb
   const [charts, setCharts] = useState<ChartDef[]>([])
   const [groups, setGroups] = useState<ChartGroup[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [persistenceError, setPersistenceError] =
+    useState<UseDashboardChartsResult['persistenceError']>(null)
+  const saving = useRef(false)
   // Bumping this counter re-runs the load effect; used by external
   // `emitDashboardReload()` callers (e.g. AI assistant widget) so the hook
   // can pick up changes other actors made to the underlying store.
   const [reloadTick, setReloadTick] = useState(0)
+  const reload = useCallback(() => setReloadTick((tick) => tick + 1), [])
 
   // Reload whenever `userId` flips (login / logout / switch) or an external
   // reload is signalled.
   useEffect(() => {
     if (!userId) {
       setCharts([])
+      setGroups([])
+      setPersistenceError(null)
       setIsLoading(false)
       return
     }
     let cancelled = false
     setIsLoading(true)
-    Promise.resolve(store.load(userId)).then((blob) => {
-      if (cancelled) return
-      setCharts(blob.charts)
-      setGroups([...blob.groups].sort(byOrderThenCreated))
-      setIsLoading(false)
-    })
+    setPersistenceError(null)
+    Promise.resolve()
+      .then(() => store.load(userId))
+      .then((blob) => {
+        if (cancelled) return
+        setCharts(blob.charts)
+        setGroups([...blob.groups].sort(byOrderThenCreated))
+      })
+      .catch(() => {
+        if (!cancelled) setPersistenceError('load')
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoading(false)
+      })
     return () => {
       cancelled = true
     }
@@ -196,24 +232,38 @@ export function useDashboardCharts(options: UseDashboardChartsOptions): UseDashb
     }
   }, [])
 
-  // Single persist that writes BOTH charts and groups so a partial update
-  // never strands one in localStorage while overwriting the other.
+  const commit = useCallback(
+    async (nextCharts: ChartDef[], nextGroups: ChartGroup[]) => {
+      if (!userId || isLoading || saving.current) {
+        setPersistenceError('save')
+        throw new Error('Dashboard is busy')
+      }
+      saving.current = true
+      setPersistenceError(null)
+      try {
+        await store.save(userId, { version: 1, charts: nextCharts, groups: nextGroups })
+        setCharts(nextCharts)
+        setGroups([...nextGroups].sort(byOrderThenCreated))
+      } catch (error) {
+        const status = error instanceof AdminApiError ? error.status : undefined
+        setPersistenceError(status === 409 ? 'conflict' : status === 503 ? 'unavailable' : 'save')
+        throw error
+      } finally {
+        saving.current = false
+      }
+    },
+    [isLoading, store, userId],
+  )
+
   const persist = useCallback(
     (nextCharts: ChartDef[], nextGroups: ChartGroup[]): void => {
-      setCharts(nextCharts)
-      setGroups([...nextGroups].sort(byOrderThenCreated))
-      if (!userId) return
-      // Existing chart actions are optimistic. Layout commits below wait for acknowledgement.
-      void Promise.resolve(
-        store.save(userId, { version: 1, charts: nextCharts, groups: nextGroups }),
-      ).catch(() => {})
+      void commit(nextCharts, nextGroups).catch(() => {})
     },
-    [userId, store],
+    [commit],
   )
 
   const saveLayout = useCallback(
     async (tiles: Tile[]): Promise<void> => {
-      if (!userId) throw new Error('Missing dashboard user')
       const now = new Date().toISOString()
       const positions = new Map(
         [...tiles].sort(readingOrder).map(({ id, ...layout }, order) => [id, { layout, order }]),
@@ -222,10 +272,9 @@ export function useDashboardCharts(options: UseDashboardChartsOptions): UseDashb
         const position = positions.get(chart.id)
         return position ? { ...chart, ...position, updatedAt: now } : chart
       })
-      await store.save(userId, { version: 1, charts: next, groups })
-      setCharts(next)
+      await commit(next, groups)
     },
-    [charts, groups, userId, store],
+    [charts, groups, commit],
   )
 
   const addChart = useCallback(
@@ -338,6 +387,8 @@ export function useDashboardCharts(options: UseDashboardChartsOptions): UseDashb
     charts,
     groups,
     isLoading,
+    persistenceError,
+    reload,
     addChart,
     updateChart,
     removeChart,

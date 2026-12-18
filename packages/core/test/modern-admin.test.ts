@@ -362,17 +362,19 @@ describe('ModernAdmin role permission gate', () => {
     expect(res.records).toHaveLength(1)
   })
 
-  test('unknown role row is treated as no permissions configured (open gate)', async () => {
-    // Same fail-open semantics as the api-key gate when no claim is set:
-    // an admin with a role that doesn't resolve still authenticates, but
-    // the matrix simply doesn't restrict them. Operators that want strict
-    // deny-by-default should ensure every admin's role exists.
-    const admin = buildWithRoles([{ id: 'editor', permissions: { users: ['list'] } }])
-    const res = await admin.invoke<ListActionResponse>(listRequest('users'), {
-      id: 'u1',
-      role: 'ghost',
+  test('denies access when a configured role has no permission matrix', async () => {
+    const admin = buildWithRoles([])
+    await expect(admin.invoke(listRequest('users'), { id: 'u1', role: 'ghost' })).rejects.toThrow(
+      ForbiddenError,
+    )
+  })
+
+  test('denies access when the configured role resource is missing', async () => {
+    const admin = new ModernAdmin({
+      rolesResourceId: 'missing',
+      resources: [new FakeResource({ name: 'users', rows: [] })],
     })
-    expect(res.records).toHaveLength(1)
+    expect(await admin.canAccess('users', 'list', { id: 'u1', role: 'viewer' })).toBe(false)
   })
 
   test('denies anonymous principals (no role) when rolesResourceId is configured', async () => {

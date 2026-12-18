@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { BaseProperty, BaseResource } from '../adapters'
 import type { ModernAdmin } from '../modern-admin.js'
 import type { CurrentAdmin, ICacheProvider } from '../ports'
+import type { TenantContext } from '../tenancy.js'
 
 /**
  * Visibility map: which views does this property appear in. `true`/`false`
@@ -111,6 +112,7 @@ export interface PropertyContextBase {
   admin: ModernAdmin
   resource: BaseResource
   currentAdmin?: CurrentAdmin
+  tenant?: TenantContext
   cache: ICacheProvider
   /** Free-form bag for callers to pass request-specific metadata. */
   [key: string]: unknown

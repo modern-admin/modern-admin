@@ -81,7 +81,7 @@ src/
 
 ```tsx
 // UserAvatar.tsx
-import { gql } from "@apollo/client";
+import { gql } from '@apollo/client'
 
 export const USER_AVATAR_FRAGMENT = gql`
   fragment UserAvatar on User {
@@ -89,14 +89,14 @@ export const USER_AVATAR_FRAGMENT = gql`
     name
     avatarUrl
   }
-`;
+`
 
 interface UserAvatarProps {
-  user: UserAvatarFragment;
+  user: UserAvatarFragment
 }
 
 export function UserAvatar({ user }: UserAvatarProps) {
-  return <img src={user.avatarUrl} alt={user.name} className="avatar" />;
+  return <img src={user.avatarUrl} alt={user.name} className="avatar" />
 }
 ```
 
@@ -104,8 +104,8 @@ export function UserAvatar({ user }: UserAvatarProps) {
 
 ```tsx
 // UserCard.tsx
-import { gql } from "@apollo/client";
-import { USER_AVATAR_FRAGMENT, UserAvatar } from "./UserAvatar";
+import { gql } from '@apollo/client'
+import { USER_AVATAR_FRAGMENT, UserAvatar } from './UserAvatar'
 
 export const USER_CARD_FRAGMENT = gql`
   fragment UserCard on User {
@@ -115,7 +115,7 @@ export const USER_CARD_FRAGMENT = gql`
     ...UserAvatar
   }
   ${USER_AVATAR_FRAGMENT}
-`;
+`
 
 export function UserCard({ user }: { user: UserCardFragment }) {
   return (
@@ -124,7 +124,7 @@ export function UserCard({ user }: { user: UserCardFragment }) {
       <h3>{user.name}</h3>
       <p>{user.bio}</p>
     </div>
-  );
+  )
 }
 ```
 
@@ -132,8 +132,8 @@ export function UserCard({ user }: { user: UserCardFragment }) {
 
 ```tsx
 // UserProfile.tsx
-import { gql, useQuery } from "@apollo/client";
-import { USER_CARD_FRAGMENT, UserCard } from "./UserCard";
+import { gql, useQuery } from '@apollo/client'
+import { USER_CARD_FRAGMENT, UserCard } from './UserCard'
 
 const GET_USER = gql`
   query GetUserProfile($id: ID!) {
@@ -144,19 +144,19 @@ const GET_USER = gql`
     }
   }
   ${USER_CARD_FRAGMENT}
-`;
+`
 
 export function UserProfile({ userId }: { userId: string }) {
-  const { data } = useQuery(GET_USER, { variables: { id: userId } });
+  const { data } = useQuery(GET_USER, { variables: { id: userId } })
 
-  if (!data) return null;
+  if (!data) return null
 
   return (
     <div>
       <UserCard user={data.user} />
       <p>Email: {data.user.email}</p>
     </div>
-  );
+  )
 }
 ```
 

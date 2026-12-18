@@ -53,7 +53,11 @@ mutation UpdatePost($id: ID!, $input: UpdatePostInput!) {
 Execute multiple mutations in one request (sequential execution):
 
 ```graphql
-mutation SetupUserProfile($userId: ID!, $profileInput: ProfileInput!, $settingsInput: SettingsInput!) {
+mutation SetupUserProfile(
+  $userId: ID!
+  $profileInput: ProfileInput!
+  $settingsInput: SettingsInput!
+) {
   updateProfile(userId: $userId, input: $profileInput) {
     id
     bio
@@ -250,20 +254,20 @@ mutation CreateUser($input: CreateUserInput!) {
 const result = await client.mutate({
   mutation: CREATE_USER,
   variables: { input },
-});
+})
 
-const { createUser } = result.data;
+const { createUser } = result.data
 
 switch (createUser.__typename) {
-  case "CreateUserSuccess":
+  case 'CreateUserSuccess':
     // Handle success
-    return createUser.user;
-  case "ValidationError":
+    return createUser.user
+  case 'ValidationError':
     // Handle validation error
-    throw new ValidationError(createUser.field, createUser.message);
-  case "EmailAlreadyExists":
+    throw new ValidationError(createUser.field, createUser.message)
+  case 'EmailAlreadyExists':
     // Handle specific business error
-    throw new EmailExistsError(createUser.existingUserId);
+    throw new EmailExistsError(createUser.existingUserId)
 }
 ```
 
@@ -276,20 +280,20 @@ try {
   const result = await client.mutate({
     mutation: CREATE_POST,
     variables: { input },
-  });
-  return result.data.createPost;
+  })
+  return result.data.createPost
 } catch (error) {
   if (error.graphQLErrors?.length) {
     // Handle GraphQL errors
-    const gqlError = error.graphQLErrors[0];
-    if (gqlError.extensions?.code === "UNAUTHENTICATED") {
+    const gqlError = error.graphQLErrors[0]
+    if (gqlError.extensions?.code === 'UNAUTHENTICATED') {
       // Redirect to login
     }
   }
   if (error.networkError) {
     // Handle network error
   }
-  throw error;
+  throw error
 }
 ```
 
@@ -312,16 +316,16 @@ mutation LikePost($postId: ID!) {
 ```typescript
 client.mutate({
   mutation: LIKE_POST,
-  variables: { postId: "post_123" },
+  variables: { postId: 'post_123' },
   optimisticResponse: {
     likePost: {
-      __typename: "Post",
-      id: "post_123",
+      __typename: 'Post',
+      id: 'post_123',
       likeCount: currentCount + 1,
       isLikedByViewer: true,
     },
   },
-});
+})
 ```
 
 ### Include Created IDs
@@ -349,19 +353,19 @@ client.mutate({
   variables: { input: { postId, body } },
   optimisticResponse: {
     addComment: {
-      __typename: "Comment",
+      __typename: 'Comment',
       id: `temp-${Date.now()}`, // Temporary ID
       body,
       createdAt: new Date().toISOString(),
       author: {
-        __typename: "User",
+        __typename: 'User',
         id: currentUser.id,
         name: currentUser.name,
         avatarUrl: currentUser.avatarUrl,
       },
     },
   },
-});
+})
 ```
 
 ## Mutation Naming

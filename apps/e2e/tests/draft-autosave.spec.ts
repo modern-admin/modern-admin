@@ -1,10 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
+import { uuidv7 } from '@modern-admin/core'
 
 /**
  * Draft auto-save for the new-record form.
  *
  * `packages/react/src/pages/edit-page.tsx` persists a snapshot of the new
- * form to `localStorage` under `modern-admin:draft:<resourceId>` on every
+ * form to `localStorage` under a key containing the API, operator and resource on every
  * field change. When the user revisits the new-form route, the draft is
  * restored automatically and a bottom-center sonner toast appears with an
  * "Undo" action that reverts to defaults and clears the draft.
@@ -16,7 +17,8 @@ import { expect, test, type Page } from '@playwright/test'
  * required and free-text, which makes it a clean signal for the dirty check.
  */
 
-const DRAFT_KEY = 'modern-admin:draft:customers'
+const DRAFT_PREFIX = 'modern-admin:draft:v2:'
+const RESOURCE_SUFFIX = ',"customers"]'
 
 /** Resolve the `<input>` inside the named Field-slotted wrapper. */
 function fieldInput(page: Page, labelPattern: RegExp) {
@@ -35,24 +37,35 @@ async function gotoNewCustomer(page: Page): Promise<void> {
 }
 
 async function clearDraftKey(page: Page): Promise<void> {
-  await page.evaluate((key) => {
-    try {
-      window.localStorage.removeItem(key)
-    } catch {
-      /* ignore */
-    }
-  }, DRAFT_KEY)
+  await page.evaluate(
+    ([prefix, suffix]) => {
+      try {
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith(prefix) && key.endsWith(suffix)) localStorage.removeItem(key)
+        }
+      } catch {
+        /* ignore */
+      }
+    },
+    [DRAFT_PREFIX, RESOURCE_SUFFIX] as const,
+  )
 }
 
 async function readDraft(page: Page): Promise<Record<string, unknown> | null> {
-  return page.evaluate((key) => {
-    try {
-      const raw = window.localStorage.getItem(key)
-      return raw ? (JSON.parse(raw) as Record<string, unknown>) : null
-    } catch {
-      return null
-    }
-  }, DRAFT_KEY)
+  return page.evaluate(
+    ([prefix, suffix]) => {
+      try {
+        const key = Object.keys(localStorage).find(
+          (key) => key.startsWith(prefix) && key.endsWith(suffix),
+        )
+        const raw = key && window.localStorage.getItem(key)
+        return raw ? (JSON.parse(raw) as Record<string, unknown>) : null
+      } catch {
+        return null
+      }
+    },
+    [DRAFT_PREFIX, RESOURCE_SUFFIX] as const,
+  )
 }
 
 test.describe('Draft auto-save — new record form', () => {
@@ -69,6 +82,28 @@ test.describe('Draft auto-save — new record form', () => {
     // The watch subscription fires synchronously, but localStorage commits
     // happen in the same tick — give the React update a beat to flush.
     await expect.poll(async () => (await readDraft(page))?.name, { timeout: 5_000 }).toBe(name)
+  })
+
+  test('another operator in the same browser cannot restore the first operator’s draft', async ({
+    page,
+  }) => {
+    const name = `First operator ${Date.now()}`
+    await fieldInput(page, /^Full name/i).fill(name)
+    await expect.poll(async () => (await readDraft(page))?.name).toBe(name)
+    const secondUserId = uuidv7()
+    await page.route('**/admin/api/auth/me', async (route) => {
+      const response = await route.fetch()
+      const current = await response.json()
+      await route.fulfill({
+        response,
+        json: { ...current, user: { ...current.user, id: secondUserId } },
+      })
+    })
+    await gotoNewCustomer(page)
+    await expect(fieldInput(page, /^Full name/i)).toHaveValue('')
+    await page.unroute('**/admin/api/auth/me')
+    await gotoNewCustomer(page)
+    await expect(fieldInput(page, /^Full name/i)).toHaveValue(name)
   })
 
   test('restores the draft on revisit and shows a bottom-center toast with Undo', async ({

@@ -23,7 +23,7 @@ import {
 import type { CurrentAdmin, TimeSeriesQuery, TimeSeriesResult } from '@modern-admin/core'
 import { z } from 'zod'
 import { MODERN_ADMIN, MODERN_ADMIN_OPTIONS } from './tokens.js'
-import { ModernAdminAuthGuard } from './auth.guard.js'
+import { ModernAdminAuthGuard, TenantEndpoint } from './auth.guard.js'
 import type { ModernAdminModuleOptions } from './module.js'
 import { requestLocale, translateServerMessage } from './server-i18n.js'
 
@@ -66,6 +66,8 @@ export interface TimeSeriesResponse extends TimeSeriesResult {
    * key (the raw id) to the referenced record's title string.
    */
   resolvedLabels?: Record<string, string>
+  /** The normal list cannot reproduce this aggregation's row scope. */
+  drilldownSupported?: false
 }
 
 interface AdminRequest {
@@ -95,6 +97,7 @@ interface AdminRequest {
 @ApiCookieAuth('session')
 @Controller('admin/api')
 @UseGuards(ModernAdminAuthGuard)
+@TenantEndpoint()
 export class AnalyticsController {
   constructor(
     @Inject(MODERN_ADMIN) private readonly admin: ModernAdmin,
@@ -112,7 +115,7 @@ export class AnalyticsController {
 
     let resource
     try {
-      resource = this.admin.findResource(parsed.resource)
+      resource = this.admin.resourceForPrincipal(parsed.resource, req.currentAdmin)
     } catch {
       return { series: [], supported: false }
     }
@@ -192,7 +195,10 @@ export class AnalyticsController {
       (await this.admin.canAccess(parsed.groupByLabelResource, 'list', currentAdmin))
     ) {
       try {
-        const refResource = this.admin.findResource(parsed.groupByLabelResource)
+        const refResource = this.admin.resourceForPrincipal(
+          parsed.groupByLabelResource,
+          currentAdmin,
+        )
         const SPECIAL = new Set(['__total__', '__other__', '__null__'])
         const ids = [...new Set(result.series.map((s) => s.key).filter((k) => !SPECIAL.has(k)))]
         if (ids.length > 0) {
@@ -207,7 +213,8 @@ export class AnalyticsController {
     // Strip SQL when caller's role is not allowed to inspect it.
     const sqlRoles = this.options?.timeseriesSqlRoles ?? ['admin']
     const role = currentAdmin?.role
-    const canSeeSql = role !== undefined && sqlRoles.includes(role)
+    const canSeeSql =
+      !this.admin.tenantContext(currentAdmin) && role !== undefined && sqlRoles.includes(role)
     const out: TimeSeriesResponse = {
       series: result.series,
       ...(result.previous ? { previous: result.previous } : {}),
@@ -215,6 +222,7 @@ export class AnalyticsController {
       ...(result.rollup ? { rollup: result.rollup } : {}),
       ...(result.truncated ? { truncated: true } : {}),
       ...(resolvedLabels ? { resolvedLabels } : {}),
+      ...(resource.decorate().options.analytics?.scope ? { drilldownSupported: false } : {}),
       supported: true,
     }
     return out

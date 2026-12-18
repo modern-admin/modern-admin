@@ -24,6 +24,8 @@ export {
   type MediaGenerationTask,
   type ApiKeyRecord,
   type UploadedFileInfo,
+  type MediaLibraryClient,
+  type MediaLibraryTarget,
   type UploadProgress,
   type UploadFileOptions,
   type UploadFilesOptions,

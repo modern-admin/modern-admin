@@ -7,6 +7,7 @@ import type {
   BulkActionResponse,
   RecordActionResponse,
 } from '../action.js'
+import { RecordNotFoundError } from '../../errors'
 
 const toArray = <T>(hook: T | T[] | undefined): T[] =>
   hook === undefined ? [] : Array.isArray(hook) ? hook : [hook]
@@ -17,10 +18,12 @@ const handler = async (
 ): Promise<BulkActionResponse> => {
   const { resource } = context
   const idsRaw = request.params.recordIds ?? ''
-  const ids = idsRaw.split(',').filter(Boolean)
+  const parsed = idsRaw.split(',').filter(Boolean)
+  const ids =
+    context.tenant || resource.decorate().options.recycleBin ? [...new Set(parsed)] : parsed
   if (ids.length === 0) throw new Error('bulkDelete requires recordIds')
 
-  const records = await resource.findMany(ids)
+  const records = context.tenant ? (context.records ?? []) : await resource.findMany(ids)
   const recordById = new Map(records.map((r) => [String(r.id()), r]))
 
   // Route every record through the single-delete hook chain so cleanup
@@ -44,6 +47,7 @@ const handler = async (
       for (const id of ids) {
         const record = recordById.get(id)
         if (!record) {
+          if (context.tenant) throw new RecordNotFoundError(id, resource.decorate().id)
           // Unknown id: still attempt the delete (the adapter surfaces
           // not-found) but skip hooks — there is no state to clean up.
           await resource.delete(id)

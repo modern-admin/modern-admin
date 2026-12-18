@@ -18,6 +18,26 @@ const buildResource = () =>
   })
 
 describe('filterToWhere', () => {
+  test('keeps the existing date filter when adding an inclusive start and exclusive end', () => {
+    const from = '2026-03-01T05:00:00.000Z'
+    const until = '2026-04-01T04:00:00.000Z'
+    const after = '2026-03-12T12:00:00.000Z'
+    const filter = new Filter(
+      { createdAt: { operator: 'gt', value: after } },
+      buildResource(),
+    ).withConstraints(
+      { createdAt: { operator: 'between', from } },
+      { createdAt: { operator: 'lt', value: until } },
+    )
+    expect(filterToWhere(filter)).toEqual({
+      AND: [
+        { createdAt: { gt: new Date(after) } },
+        { createdAt: { gte: new Date(from) } },
+        { createdAt: { lt: new Date(until) } },
+      ],
+    })
+  })
+
   test('relation filters join through a referenced unique column instead of the primary key', async () => {
     const userId = uuidv7(),
       postId = uuidv7()

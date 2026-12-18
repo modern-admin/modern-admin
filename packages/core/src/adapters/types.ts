@@ -46,6 +46,7 @@ export interface FindOptions {
   offset?: number
   sort?: {
     sortBy?: string
+    tieBreaker?: string
     direction?: SortDirection
   }
 }
@@ -147,6 +148,7 @@ export interface TimeSeriesResult {
  * Wire-friendly representation of a record. Decoupled from any UI framework.
  */
 export interface RecordJSON {
+  version?: string
   id: string
   title: string
   params: ParamsType

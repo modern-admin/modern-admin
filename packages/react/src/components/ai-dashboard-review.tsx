@@ -87,15 +87,13 @@ function Board({ blob, changed }: { blob: DashboardBlob; changed: Set<string> })
     )
   return (
     <Tabs defaultValue={active?.id ?? groups[0]!.id} className="min-w-0">
-      <div className="overflow-x-auto">
-        <TabsList>
-          {groups.map((g) => (
-            <TabsTrigger key={g.id} value={g.id}>
-              {g.name}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </div>
+      <TabsList>
+        {groups.map((g) => (
+          <TabsTrigger key={g.id} value={g.id}>
+            {g.name}
+          </TabsTrigger>
+        ))}
+      </TabsList>
       {groups.map((g) => (
         <TabsContent key={g.id} value={g.id}>
           {render(g.id)}

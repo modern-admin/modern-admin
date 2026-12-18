@@ -21,6 +21,22 @@ const buildResource = (
 const emptyFilter = (resource: PrismaResource) => new Filter(undefined, resource)
 
 describe('PrismaResource', () => {
+  test('uses the original query without a policy and ANDs conflicting owner filters when scoped', async () => {
+    const { resource, delegate } = buildResource([
+      { id: '1', email: 'alpha' },
+      { id: '2', email: 'beta' },
+    ])
+    expect(await resource.count(emptyFilter(resource))).toBe(2)
+    expect(delegate.calls.at(-1)?.args).toEqual({ where: {} })
+    resource.configureTenancy({ mode: 'tenant', field: 'email' })
+    const scoped = resource.forTenant({ tenantId: 'alpha', role: 'reader', accessVersion: '1' })
+    expect(await scoped.count(emptyFilter(scoped))).toBe(1)
+    expect(
+      await scoped.count(new Filter({ email: { operator: 'eq', value: 'beta' } }, scoped)),
+    ).toBe(0)
+    expect(await scoped.findOne('2')).toBeNull()
+  })
+
   test('id() returns the model name', () => {
     const { resource } = buildResource()
     expect(resource.id()).toBe('User')

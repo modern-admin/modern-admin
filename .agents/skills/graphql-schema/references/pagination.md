@@ -64,11 +64,13 @@ type PostsPage {
 ```
 
 **Pros:**
+
 - Straightforward to build
 - Allows jumping to specific page
 - Familiar to REST developers
 
 **Cons:**
+
 - Inconsistent with real-time data (items shift)
 - Poor performance on large offsets
 - Duplicate or missing items when data changes
@@ -82,12 +84,14 @@ type Query {
 ```
 
 **Pros:**
+
 - Stable pagination (cursor points to specific item)
 - Efficient for large datasets
 - Works well with real-time updates
 - Industry standard (Relay specification)
 
 **Cons:**
+
 - Can't jump to arbitrary page
 - Requires more code to build
 - Opaque cursors require explanation
@@ -100,12 +104,7 @@ The Connection pattern is defined by the Relay specification and widely adopted:
 
 ```graphql
 type Query {
-  posts(
-    first: Int
-    after: String
-    last: Int
-    before: String
-  ): PostConnection!
+  posts(first: Int, after: String, last: Int, before: String): PostConnection!
 }
 
 type PostConnection {
@@ -129,14 +128,15 @@ type PageInfo {
 
 ### Connection Arguments
 
-| Argument | Purpose |
-|----------|---------|
-| `first` | Number of items from the start |
-| `after` | Cursor to start after (forward pagination) |
-| `last` | Number of items from the end |
+| Argument | Purpose                                      |
+| -------- | -------------------------------------------- |
+| `first`  | Number of items from the start               |
+| `after`  | Cursor to start after (forward pagination)   |
+| `last`   | Number of items from the end                 |
 | `before` | Cursor to start before (backward pagination) |
 
 **Usage patterns:**
+
 - Forward: `first` + `after`
 - Backward: `last` + `before`
 - Don't mix forward and backward in same request
@@ -144,6 +144,7 @@ type PageInfo {
 ### Edge Type
 
 Edges contain:
+
 - `node`: The actual item
 - `cursor`: Opaque cursor for this item
 - Additional edge-specific data (optional)
@@ -162,10 +163,10 @@ type PostEdge {
 
 ```graphql
 type PageInfo {
-  hasNextPage: Boolean!      # More items forward?
-  hasPreviousPage: Boolean!  # More items backward?
-  startCursor: String        # Cursor of first item
-  endCursor: String          # Cursor of last item
+  hasNextPage: Boolean! # More items forward?
+  hasPreviousPage: Boolean! # More items backward?
+  startCursor: String # Cursor of first item
+  endCursor: String # Cursor of last item
 }
 ```
 
@@ -179,12 +180,7 @@ type Query {
   posts(first: Int, after: String): PostConnection!
 
   # Connection with filters
-  userPosts(
-    userId: ID!
-    first: Int
-    after: String
-    status: PostStatus
-  ): PostConnection!
+  userPosts(userId: ID!, first: Int, after: String, status: PostStatus): PostConnection!
 }
 ```
 
@@ -205,6 +201,7 @@ type User {
 ### Cursor Design
 
 Cursors should be:
+
 - **Opaque**: Clients shouldn't parse them
 - **Stable**: Same cursor = same position
 - **Serializable**: Usually base64-encoded
@@ -213,13 +210,13 @@ Cursors should be:
 // Common cursor strategies:
 
 // 1. Encoded ID (simple)
-const cursor = base64(`id:${post.id}`);
+const cursor = base64(`id:${post.id}`)
 
 // 2. Encoded timestamp + ID (for sorted lists)
-const cursor = base64(`${post.createdAt}:${post.id}`);
+const cursor = base64(`${post.createdAt}:${post.id}`)
 
 // 3. Encoded offset (simpler, but less stable)
-const cursor = base64(`offset:${index}`);
+const cursor = base64(`offset:${index}`)
 ```
 
 ### Default Page Size
@@ -229,22 +226,23 @@ Always set sensible defaults and limits:
 ```graphql
 type Query {
   posts(
-    first: Int = 20  # Default page size
+    first: Int = 20 # Default page size
     after: String
   ): PostConnection!
 }
 ```
 
 In resolver, enforce maximum:
+
 ```typescript
 const resolvers = {
   Query: {
     posts: (_, { first = 20, after }) => {
-      const limit = Math.min(first, 100); // Cap at 100
+      const limit = Math.min(first, 100) // Cap at 100
       // ...
-    }
-  }
-};
+    },
+  },
+}
 ```
 
 ## Sorting and Filtering
@@ -290,12 +288,7 @@ input PostFilter {
 }
 
 type Query {
-  posts(
-    first: Int
-    after: String
-    filter: PostFilter
-    orderBy: PostOrder
-  ): PostConnection!
+  posts(first: Int, after: String, filter: PostFilter, orderBy: PostOrder): PostConnection!
 }
 ```
 
@@ -346,7 +339,7 @@ type Query {
 type PostConnection {
   edges: [PostEdge!]!
   pageInfo: PageInfo!
-  totalCount: Int  # Nullable - may not always be computed
+  totalCount: Int # Nullable - may not always be computed
 }
 ```
 
@@ -371,10 +364,10 @@ LIMIT 20 OFFSET 10000;
 Prevent clients from requesting too many items:
 
 ```typescript
-const MAX_PAGE_SIZE = 100;
+const MAX_PAGE_SIZE = 100
 
 function resolveConnection(first: number | null) {
-  const limit = Math.min(first ?? 20, MAX_PAGE_SIZE);
+  const limit = Math.min(first ?? 20, MAX_PAGE_SIZE)
   // ...
 }
 ```
@@ -391,6 +384,7 @@ CREATE INDEX idx_posts_author_created ON posts(author_id, created_at DESC);
 ### Consider Denormalization
 
 For very large datasets, consider:
+
 - Materialized views
 - Denormalized count columns
 - Cached aggregations

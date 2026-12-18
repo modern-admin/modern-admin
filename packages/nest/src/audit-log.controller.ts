@@ -11,11 +11,11 @@ import {
   UseGuards,
 } from '@nestjs/common'
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
-import type { ActionLogEntry, CurrentAdmin } from '@modern-admin/core'
+import type { ActionLogEntry, CurrentAdmin, ModernAdmin } from '@modern-admin/core'
 import { z } from 'zod'
-import { ModernAdminAuthGuard } from './auth.guard.js'
+import { ModernAdminAuthGuard, TenantEndpoint } from './auth.guard.js'
 import type { ModernAdminModuleOptions } from './module.js'
-import { MODERN_ADMIN_OPTIONS } from './tokens.js'
+import { MODERN_ADMIN, MODERN_ADMIN_OPTIONS } from './tokens.js'
 
 interface AdminRequest {
   currentAdmin?: CurrentAdmin
@@ -47,11 +47,13 @@ export interface AuditLogResponse {
 @ApiCookieAuth('session')
 @Controller('admin/api/audit-log')
 @UseGuards(ModernAdminAuthGuard)
+@TenantEndpoint()
 export class AuditLogController {
   constructor(
     @Optional()
     @Inject(MODERN_ADMIN_OPTIONS)
     private readonly options?: ModernAdminModuleOptions,
+    @Optional() @Inject(MODERN_ADMIN) private readonly admin?: ModernAdmin,
   ) {}
 
   @Get()
@@ -65,7 +67,10 @@ export class AuditLogController {
     const parsed = queryZ.safeParse(rawQuery)
     if (!parsed.success) throw new BadRequestException(parsed.error.message)
     const query = parsed.data
+    const tenantId = this.admin?.tenantContext(req.currentAdmin)?.tenantId
+    if (this.admin?.options.tenancy && !tenantId) throw new ForbiddenException()
     const events = await store.list({
+      ...(tenantId ? { tenantId } : {}),
       ...(query.resourceId ? { resourceId: query.resourceId } : {}),
       ...(query.recordId ? { recordId: query.recordId } : {}),
       ...(query.userId ? { userId: query.userId } : {}),
@@ -84,7 +89,29 @@ export class AuditLogController {
       limit: query.limit ?? 50,
       offset: query.offset ?? 0,
     })
-    return { events }
+    if (!tenantId) return { events }
+    const scoped = events.filter((event) => event.tenantId === tenantId)
+    const resources = [...new Set(scoped.map((event) => event.resourceId))]
+    const visible = new Set(
+      await Promise.all(
+        resources.map(async (id) =>
+          (await this.admin!.canAccess(id, 'list', req.currentAdmin)) ? id : null,
+        ),
+      ),
+    )
+    return {
+      events: scoped
+        .filter((event) => visible.has(event.resourceId))
+        .map((event) => {
+          const {
+            payload: _payload,
+            result: _result,
+            recordTitle: _recordTitle,
+            ...summary
+          } = event
+          return summary
+        }),
+    }
   }
 
   private assertAllowed(admin: CurrentAdmin | undefined): void {

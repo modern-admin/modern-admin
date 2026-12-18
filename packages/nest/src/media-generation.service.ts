@@ -129,7 +129,7 @@ export class MediaGenerationService implements OnApplicationBootstrap {
    * are configured or polling is disallowed (production).
    */
   async onApplicationBootstrap(): Promise<void> {
-    if (!this.options.mediaGeneration || !this.options.aiTaskStore) return
+    if (this.options.tenancy || !this.options.mediaGeneration || !this.options.aiTaskStore) return
     if (this.config.webhookBaseUrl || !this.isPollingAllowed()) return
     let tasks: AiTask[]
     try {
@@ -304,7 +304,9 @@ export class MediaGenerationService implements OnApplicationBootstrap {
       status: 'cancelled',
       progress: 100,
       output: outputOf(task),
+      expectedStatus: ['pending', 'running'],
     })
+    if (cancelled.status !== 'cancelled') return cancelled as MediaGenerationTask
     await this.requireTaskStore().appendEvent(taskId, 'cancelled', {
       cancelledAt: new Date().toISOString(),
     })
@@ -317,6 +319,7 @@ export class MediaGenerationService implements OnApplicationBootstrap {
     token: string,
     providerTaskId: string,
   ): Promise<{ accepted: true }> {
+    if (this.options.tenancy) throw new NotFoundException('Media generation task not found')
     this.assertWebhookToken(taskId, token)
     const task = await this.requireTaskStore().get(taskId)
     if (!task || task.kind !== MEDIA_GENERATION_TASK_KIND) {
@@ -429,6 +432,7 @@ export class MediaGenerationService implements OnApplicationBootstrap {
             action: 'edit',
           },
           method: 'post',
+          expectedVersion: record.toJSON().version,
           payload: { [target.targetProperty]: nextValue },
           meta: { mediaGenerationTaskId: task.id },
         },

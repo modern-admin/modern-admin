@@ -72,6 +72,17 @@ enum FavoriteKind {
   category
 }
 
+model DemoLifecycleRecord {
+  id         String    @id @db.Uuid
+  title      String    @unique
+  notes      String?
+  attachment String?
+  revision   String?   @db.Uuid
+  deletedAt  DateTime? @db.Timestamptz(3)
+
+  @@map("demo_lifecycle_record")
+}
+
 model Customer {
   id          String       @id @default(uuid(7))
   email       String       @unique
@@ -266,8 +277,64 @@ model MaUser {
   sessions MaSession[]
   accounts MaAccount[]
   apiKeys  MaApiKey[]
+  memberships DemoMembership[]
 
   @@map("ma_user")
+}
+
+model DemoOrganization {
+  id          String           @id
+  name        String           @unique
+  active      Boolean          @default(true)
+  memberships DemoMembership[]
+  authors     DemoTenantAuthor[]
+  posts       DemoTenantPost[]
+
+  @@map("demo_organization")
+}
+
+model DemoMembership {
+  organizationId String
+  userId         String
+  role           String
+  active         Boolean  @default(true)
+  updatedAt      DateTime @updatedAt
+
+  organization DemoOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         MaUser           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([organizationId, userId])
+  @@index([userId])
+  @@map("demo_membership")
+}
+
+model DemoTenantAuthor {
+  id             String @id
+  organizationId String
+  name           String
+  email          String
+
+  organization DemoOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  posts        DemoTenantPost[]
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, email])
+  @@map("demo_tenant_author")
+}
+
+model DemoTenantPost {
+  id             String   @id
+  organizationId String
+  authorId       String
+  title          String
+  createdAt      DateTime @default(now())
+
+  organization DemoOrganization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  author       DemoTenantAuthor  @relation(fields: [organizationId, authorId], references: [organizationId, id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt, id])
+  @@index([organizationId, authorId])
+  @@map("demo_tenant_post")
 }
 
 model MaSession {
@@ -394,6 +461,7 @@ model MaRole {
 
 model MaLog {
   id         String   @id @default(uuid(7))
+  tenantId   String?
   resourceId String
   action     String
   recordId   String?
@@ -406,12 +474,14 @@ model MaLog {
   createdAt  DateTime @default(now())
 
   @@index([resourceId, action])
+  @@index([tenantId, at, id])
   @@index([userId])
   @@index([createdAt])
   @@map("ma_log")
 }
 
 model MaWebhook {
+  tenantId      String?
   id            String   @id @default(uuid(7))
   name          String
   url           String
@@ -432,6 +502,7 @@ model MaWebhook {
 
   deliveries MaWebhookDelivery[]
 
+  @@index([tenantId, createdAt])
   @@map("ma_webhook")
 }
 

@@ -2,11 +2,21 @@ import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test'
 import { jsonByKeyFeature } from '../src/json-by-key-feature.js'
 import {
   PendingUploadsRegistry,
+  SharedPendingUploads,
+  configurePendingUploads,
   UploadProviderRegistry,
   type IUploadProvider,
   type UploadedFile,
 } from '@modern-admin/feature-upload'
-import type { ActionOptions, ResourceOptions } from '@modern-admin/core'
+import {
+  MemoryConfigStore,
+  ModernAdmin,
+  uuidv7,
+  type ActionContext,
+  type ActionOptions,
+  type Before,
+  type ResourceOptions,
+} from '@modern-admin/core'
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -432,6 +442,36 @@ describe('jsonByKeyFeature() — file diff & pending confirmation', () => {
     PendingUploadsRegistry.clear()
   })
 
+  it('protects the persisted JSON child in the shared upload store', async () => {
+    const store = new MemoryConfigStore()
+    const admin = new ModernAdmin()
+    configurePendingUploads(admin, store)
+    const pending = new SharedPendingUploads(store)
+    const provider = makeProvider()
+    const options = jsonByKeyFeature({
+      controlField: 'region',
+      keys: ['eu'],
+      properties: { previews: { child: { type: 'file', upload: { provider } } } },
+    })({})
+    const providerId = options.properties!.previews__eu!.custom!.uploadProviderId as string
+    const key = uuidv7()
+    await pending.track(key, providerId, 0)
+    const [before] = options.actions!.new!.before as Before[]
+    const context = { admin } as ActionContext
+    const request = await before!(
+      {
+        method: 'post',
+        params: { action: 'new', resourceId: 'listing' },
+        payload: { previews__eu: key },
+      },
+      context,
+    )
+    expect(request.payload).toEqual({ previews: { eu: key } })
+    for (const prepare of context.beforeHandler ?? []) await prepare(request)
+    expect(await pending.sweep()).toBe(0)
+    expect(provider.delete).not.toHaveBeenCalled()
+  })
+
   it('deletes orphaned files on edit (per JSON key diff)', async () => {
     const provider = makeProvider()
     const feature = jsonByKeyFeature({
@@ -455,6 +495,37 @@ describe('jsonByKeyFeature() — file diff & pending confirmation', () => {
     expect(provider.delete).toHaveBeenCalledWith('old-eu.jpg')
     expect(provider.delete).not.toHaveBeenCalledWith('kept-us.jpg')
     expect(provider.delete).not.toHaveBeenCalledWith('new-eu.jpg')
+  })
+
+  it('rejects new media library references and preserves existing shared files during cleanup', async () => {
+    const admin = new ModernAdmin()
+    const provider = makeProvider()
+    const options = jsonByKeyFeature({
+      controlField: 'region',
+      keys: ['eu'],
+      properties: { previews: { child: { type: 'file', upload: { provider } } } },
+    })({})
+    const shared = `modern-admin-media/library/${uuidv7()}.png`
+    const [before] = options.actions!.edit!.before as Before[]
+    const request = {
+      method: 'patch' as const,
+      params: { action: 'edit', resourceId: 'listing' },
+      payload: { previews__eu: shared },
+    }
+    const prepareEdit = async (record?: ReturnType<typeof makeRecord>) => {
+      const context = { admin, record } as unknown as ActionContext
+      const prepared = await before!(request, context)
+      for (const prepare of context.beforeHandler ?? []) await prepare(prepared)
+    }
+    const record = makeRecord({ previews: { eu: shared } })
+    await expect(prepareEdit()).rejects.toMatchObject({
+      propertyErrors: { previews__eu: { message: 'mediaLibrary:unavailable' } },
+    })
+    await prepareEdit(record)
+
+    await getAfter(options, 'edit')[0]!({ record: { params: {} } }, {}, { record })
+    await getAfter(options, 'delete')[0]!({}, {}, { record })
+    expect(provider.delete).not.toHaveBeenCalled()
   })
 
   it('confirms freshly-uploaded keys after new', async () => {

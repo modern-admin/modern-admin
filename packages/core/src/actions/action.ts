@@ -42,6 +42,12 @@ export interface ActionContext {
   records?: BaseRecord[]
   action: ActionDescriptor
   currentAdmin?: CurrentAdmin
+  /** Compare-and-set precondition for the built-in edit handler. */
+  expectedValues?: Record<string, unknown>
+  /** Verified organization for the current action. */
+  tenant?: import('../tenancy.js').TenantContext
+  /** Queue an external side effect until a tenant mutation has committed. */
+  afterCommit?: (callback: () => void | Promise<void>) => void
   cache: ICacheProvider
   /**
    * Shared read-through cache + in-flight dedup coordinator. Built-in
@@ -51,11 +57,17 @@ export interface ActionContext {
    * resource-level cache config.
    */
   cacheRuntime: CacheRuntime
+  /** Callbacks registered by before hooks that need the final transformed request. */
+  beforeHandler?: Array<(request: ActionRequest) => void | Promise<void>>
   /** Free-form bag for hooks to share state. */
   [key: string]: unknown
 }
 
 export interface ActionRequest {
+  /** Version read by the caller before editing a protected resource. */
+  expectedVersion?: string
+  /** Internal actions that derive their change from the currently hydrated row. */
+  useCurrentVersion?: boolean
   params: {
     resourceId: string
     recordId?: string
@@ -82,6 +94,12 @@ export interface ActionRequest {
    * server-side caches. Ignored by actions that don't cache.
    */
   refresh?: boolean
+  /** Internal paginated read with a unique tie breaker and no shared page cache. */
+  listBatch?: boolean
+  /** Internal restriction intersected with the ordinary list filters. */
+  listIds?: readonly string[]
+  /** Internal compare-and-set precondition for the built-in edit handler. */
+  expectedValues?: Record<string, unknown>
 }
 
 export interface ActionResponse {
@@ -148,6 +166,8 @@ export interface Action<R extends ActionResponse = ActionResponse> {
   /** Component name registered via ComponentLoader for the UI. */
   component?: string | null
   handler: ActionHandler<R>
+  /** Read-only checks shared by submission and preflight, before mutation hooks. */
+  validate?: (request: ActionRequest, context: ActionContext) => void | Promise<void>
   before?: Before | Before[]
   after?: After<R> | After<R>[]
   /** Free-form custom payload passed through to the UI. */
@@ -162,11 +182,11 @@ export interface Action<R extends ActionResponse = ActionResponse> {
    *   * `['a', 'b']` → invalidate resources `a` and `b` (in addition to
    *     nothing else — include the own resource id explicitly if needed)
    *
-   * Built-in mutations (`new`/`edit`/`delete`/`bulkDelete`) invalidate
-   * automatically and don't need this. Read-only custom actions should
-   * omit it so their responses stay cacheable.
+   * Custom submissions default to invalidating their own resource.
+   * Set false for a custom action whose submission only reads data.
+   * GET and form previews leave caches intact.
    */
-  invalidates?: true | string[]
+  invalidates?: boolean | string[]
 }
 
 /**

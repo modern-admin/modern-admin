@@ -5,6 +5,7 @@
 // download. Pure functions live here so they're trivially unit-testable;
 // the dialog UI in pages/export-dialog.tsx wires them together.
 
+import { csvCell, exportColumnValue, exportCsvCell } from '@modern-admin/core'
 import type { IAdminClient } from './client.js'
 import type { ListQuery, PropertyJSON, RecordJSON } from './types.js'
 
@@ -48,27 +49,12 @@ export async function fetchAllRecords(
 }
 
 /** Escape a single CSV field per RFC 4180 (wrap in quotes when needed). */
-export function csvEscape(value: unknown): string {
-  if (value == null) return ''
-  let str: string
-  if (typeof value === 'string') str = value
-  else if (typeof value === 'number' || typeof value === 'boolean') str = String(value)
-  else if (value instanceof Date) str = value.toISOString()
-  else str = JSON.stringify(value)
-  // Quote if it contains comma, quote, CR or LF.
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`
-  }
-  return str
-}
+export const csvEscape = csvCell
 
 export interface SerializeOptions {
   /** Properties to export in this order. Defaults to union of keys in `records`. */
   properties?: PropertyJSON[]
-  /** When provided, the active list query is embedded as a comment at the top
-   *  of the exported file so the export is self-documenting:
-   *  – CSV: `# Query: {...}` line before the header row
-   *  – JSON: `// Query: {...}` line before the JSON array  */
+  /** @deprecated Query metadata is no longer embedded in exported documents. */
   query?: ListQuery
 }
 
@@ -77,25 +63,23 @@ export function recordsToCsv(records: RecordJSON[], opts: SerializeOptions = {})
   const columns = opts.properties
     ? opts.properties.map((p) => ({ path: p.path, label: p.label }))
     : columnsFromRecords(records)
-  const header = columns.map((c) => csvEscape(c.label)).join(',')
-  const lines = records.map((r) => columns.map((c) => csvEscape(r.params[c.path])).join(','))
-  const queryComment = opts.query ? `# Query: ${JSON.stringify(opts.query)}\r\n` : ''
-  return `\uFEFF${queryComment}${[header, ...lines].join('\r\n')}`
+  const header = columns.map((c) => exportCsvCell(c.label)).join(',')
+  const lines = records.map((r) =>
+    columns.map((c) => exportCsvCell(exportColumnValue(r.params, c.path))).join(','),
+  )
+  return `\uFEFF${[header, ...lines].join('\r\n')}`
 }
 
-/** Build a pretty-printed JSON document for the given records.
- *  When `opts.query` is set, a `// Query: ...` comment is prepended so the
- *  export is self-documenting (JSONC — understood by VS Code, TypeScript, etc.) */
+/** Build a pretty-printed JSON document for the given records. */
 export function recordsToJson(records: RecordJSON[], opts: SerializeOptions = {}): string {
   const paths = opts.properties?.map((p) => p.path)
   const items = records.map((r) => {
     if (!paths) return { id: r.id, ...r.params }
     const row: Record<string, unknown> = { id: r.id }
-    for (const p of paths) row[p] = r.params[p]
+    for (const p of paths) row[p] = exportColumnValue(r.params, p)
     return row
   })
-  const json = JSON.stringify(items, null, 2)
-  return opts.query ? `// Query: ${JSON.stringify(opts.query)}\n${json}` : json
+  return JSON.stringify(items, null, 2)
 }
 
 function columnsFromRecords(records: RecordJSON[]): { path: string; label: string }[] {
@@ -114,7 +98,11 @@ function columnsFromRecords(records: RecordJSON[]): { path: string; label: strin
 /** Trigger a browser download for the given text payload. */
 export function downloadText(filename: string, mime: string, body: string): void {
   if (typeof window === 'undefined') return
-  const blob = new Blob([body], { type: `${mime};charset=utf-8` })
+  downloadBlob(filename, new Blob([body], { type: `${mime};charset=utf-8` }))
+}
+
+export function downloadBlob(filename: string, blob: Blob): void {
+  if (typeof window === 'undefined') return
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
   a.href = url

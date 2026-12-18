@@ -67,7 +67,10 @@ export function stateSegments(
 }
 
 export function defaultMissing(chart: Pick<ChartDef, 'metric' | 'visualisation' | 'step'>) {
-  return isHistory(chart.visualisation) || isSampleMetric(chart.metric) || subdayMillis(chart.step)
+  const additive = chart.metric === 'count' || chart.metric === 'sum'
+  return isHistory(chart.visualisation) ||
+    isSampleMetric(chart.metric) ||
+    (!additive && subdayMillis(chart.step))
     ? 'gap'
     : 'zero'
 }

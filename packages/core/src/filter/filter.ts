@@ -261,6 +261,7 @@ const elementCriterion = (element: FilterElement): FilterInput => {
  */
 export class Filter {
   public readonly filters: Record<string, FilterElement>
+  private constraints: FilterElement[] = []
 
   constructor(
     rawFilters: RawFilters | undefined,
@@ -389,12 +390,25 @@ export class Filter {
     return Object.keys(this.filters).some((path) => this.isRelationPath(path))
   }
 
+  /** Add stored-field predicates for the adapter after resolving relation filters. */
+  withConstraints(...criteria: FilterMap[]): Filter {
+    const result = new Filter(undefined, this.resource)
+    Object.assign(result.filters, this.filters)
+    result.constraints = [
+      ...this.constraints,
+      ...criteria.flatMap((criterion) =>
+        Object.values(new Filter(criterion, this.resource).filters),
+      ),
+    ]
+    return result
+  }
+
   reduce<T>(callback: (memo: T, element: FilterElement) => T, initial: T): T {
-    return Object.values(this.filters).reduce(callback, initial)
+    return this.constraints.reduce(callback, Object.values(this.filters).reduce(callback, initial))
   }
 
   isVisible(): boolean {
-    return Object.keys(this.filters).length > 0
+    return this.constraints.length > 0 || Object.keys(this.filters).length > 0
   }
 
   toJSON(): FilterMap {

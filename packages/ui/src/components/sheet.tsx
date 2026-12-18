@@ -6,7 +6,6 @@ import * as SheetPrimitive from '@radix-ui/react-dialog'
 import { cva, type VariantProps } from 'class-variance-authority'
 import { X } from 'lucide-react'
 import { cn } from '../lib/utils.js'
-import { LayerContainerProvider, mergeRefs } from '../lib/floating-layer.js'
 
 export const Sheet = SheetPrimitive.Root
 export const SheetTrigger = SheetPrimitive.Trigger
@@ -74,20 +73,15 @@ export const SheetContent = ({
   ...props
 }: React.PropsWithoutRef<SheetContentProps> &
   React.RefAttributes<React.ElementRef<typeof SheetPrimitive.Content>>) => {
-  // Nested popovers/selects portal into this node rather than `document.body`
-  // so `react-remove-scroll` (which Radix wraps modal content in) lets touch
-  // gestures scroll them on mobile. See lib/floating-layer.tsx.
-  const [content, setContent] = React.useState<HTMLElement | null>(null)
-  const composedRef = React.useMemo(() => mergeRefs(ref, setContent), [ref])
   return (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Content
-        ref={composedRef}
+        ref={ref}
         className={cn(sheetVariants({ side }), className)}
         {...props}
       >
-        <LayerContainerProvider container={content}>{children}</LayerContainerProvider>
+        {children}
         {!hideCloseButton && (
           <SheetPrimitive.Close className="absolute right-4 top-4 z-10 cursor-pointer rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-secondary">
             <X className="size-4" />
