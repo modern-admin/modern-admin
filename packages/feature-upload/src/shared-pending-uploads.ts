@@ -75,7 +75,7 @@ export class SharedPendingUploads {
         if (entry.state === 'removed') {
           // Write the marker before dropping the pending entry so saves always
           // see at least one of them. Custom providers need no existence check.
-          await store.set(scope, removedScopeId, id, true)
+          await this.compareAndSet(scope, removedScopeId, id, undefined, true)
           await store.delete(scope, scopeId, id)
         } else if (entry.state === 'confirmed') {
           if (entry.expiresAt <= now) await store.delete(scope, scopeId, id)
