@@ -224,7 +224,7 @@ function SaveViewDialog({
         if (!open && !saving) onClose()
       }}
     >
-      <DialogContent>
+      <DialogContent labels={{ close: t('common:close') }}>
         <DialogHeader>
           <DialogTitle>{t(view ? 'views:update' : 'views:saveNew')}</DialogTitle>
           <DialogDescription>{t('views:saveHint')}</DialogDescription>
@@ -321,7 +321,7 @@ export function ColumnOrderDialog({
         if (!open) close()
       }}
     >
-      <DialogContent>
+      <DialogContent labels={{ close: t('common:close') }}>
         <DialogHeader>
           <DialogTitle>{t('views:reorder')}</DialogTitle>
         </DialogHeader>

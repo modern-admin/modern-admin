@@ -494,7 +494,7 @@ function JobReport({
         if (!open) close()
       }}
     >
-      <DialogContent aria-describedby={undefined}>
+      <DialogContent aria-describedby={undefined} labels={{ close: t('common:close') }}>
         <DialogHeader>
           <DialogTitle>{t('activity:report')}</DialogTitle>
         </DialogHeader>

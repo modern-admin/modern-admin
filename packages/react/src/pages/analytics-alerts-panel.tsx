@@ -237,7 +237,7 @@ function AlertEditor({
         if (!open && !saving) close()
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-auto">
+      <DialogContent className="max-h-[90dvh] overflow-auto" labels={{ close: t('common:close') }}>
         <DialogHeader>
           <DialogTitle>{t(rule ? 'activity:editAlert' : 'activity:newAlert')}</DialogTitle>
           <DialogDescription>{t('activity:alertHint')}</DialogDescription>

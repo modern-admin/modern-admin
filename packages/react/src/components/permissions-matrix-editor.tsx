@@ -169,7 +169,10 @@ function MatrixDialog({
   }
 
   return (
-    <DialogContent className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-5xl">
+    <DialogContent
+      className="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-5xl"
+      labels={{ close: t('common:close') }}
+    >
       <DialogHeader>
         <DialogTitle>{t('permissions:title')}</DialogTitle>
         <DialogDescription>

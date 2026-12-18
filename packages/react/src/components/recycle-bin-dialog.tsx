@@ -52,7 +52,7 @@ export function RecycleBinDialog({ resource }: { resource: ResourceJSON }) {
           {t('record:recycleBin')}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-h-[85vh] overflow-y-auto">
+      <DialogContent className="max-h-[85vh] overflow-y-auto" labels={{ close: t('common:close') }}>
         <DialogHeader>
           <DialogTitle>{t('record:recycleBin')}</DialogTitle>
           <DialogDescription>{resource.name}</DialogDescription>
