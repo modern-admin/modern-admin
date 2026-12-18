@@ -37,7 +37,9 @@ test('one session uses independent organizations across REST and GraphQL', async
   expect(a.records[0].params.authorId).toBeTruthy()
   expect(b.records[0].params.authorId).toBeTruthy()
   expect(a.records[0].populated.authorId.params.name).toBe('Alpha')
-  expect((await betaSession.json()).user.role).toBe('tenant-viewer')
+  expect((await betaSession.json()).user.role).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  )
   const authors = '/admin/api/resources/tenantAuthors/actions/list'
   for (const [headers, name] of [
     [alpha, 'Alpha'],

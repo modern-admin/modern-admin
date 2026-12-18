@@ -20,6 +20,9 @@ import { prisma } from './db.js'
 
 const realtime = new InMemoryRealtimeBus()
 const system = setupPrismaSystem(prisma)
+// Keep the roles stable across seed runs and configuration lookups.
+const TENANT_EDITOR_ROLE_ID = '01a289d8-2056-7867-964b-ab991a210223'
+const TENANT_VIEWER_ROLE_ID = '01a289d8-2056-74c1-a4ce-0dabbbb74dc5'
 
 const tenancy: TenantOptions = {
   async list(admin) {
@@ -77,10 +80,10 @@ function tenantResource(model: string, id: string): ResourceWithOptions {
       auth: buildBetterAuthProvider(),
       tenancy,
       rolesResourceId: 'roles',
-      dashboardRoles: ['tenant-editor'],
-      savedViewShareRoles: ['tenant-editor'],
-      historyRoles: ['tenant-editor', 'tenant-viewer'],
-      auditLogRoles: ['tenant-editor', 'tenant-viewer'],
+      dashboardRoles: [TENANT_EDITOR_ROLE_ID],
+      savedViewShareRoles: [TENANT_EDITOR_ROLE_ID],
+      historyRoles: [TENANT_EDITOR_ROLE_ID, TENANT_VIEWER_ROLE_ID],
+      auditLogRoles: [TENANT_EDITOR_ROLE_ID, TENANT_VIEWER_ROLE_ID],
       realtime,
       cache: new MemoryCacheProvider(),
       branding: { companyName: 'Modern Admin' },
@@ -114,23 +117,27 @@ export async function seedTenantDemo(): Promise<void> {
     select: { id: true },
   })
   await prisma.$transaction(async (tx) => {
-    for (const [id, actions] of [
-      ['tenant-editor', ['*']],
-      ['tenant-viewer', ['list', 'show', 'search', 'values']],
+    for (const [id, legacyId, actions] of [
+      [TENANT_EDITOR_ROLE_ID, 'tenant-editor', ['*']],
+      [TENANT_VIEWER_ROLE_ID, 'tenant-viewer', ['list', 'show', 'search', 'values']],
     ] as const) {
+      const legacy = await tx.maRole.findUnique({ where: { id: legacyId } })
       await tx.maRole.upsert({
         where: { id },
         update: {},
         create: {
           id,
           isBuiltin: true,
-          permissions: { tenantAuthors: [...actions], tenantPosts: [...actions] },
+          permissions: legacy?.permissions ?? {
+            tenantAuthors: [...actions],
+            tenantPosts: [...actions],
+          },
         },
       })
     }
-    for (const [name, count] of [
-      ['Alpha', 3],
-      ['Beta', 7],
+    for (const [name, count, role, legacyRole] of [
+      ['Alpha', 3, TENANT_EDITOR_ROLE_ID, 'tenant-editor'],
+      ['Beta', 7, TENANT_VIEWER_ROLE_ID, 'tenant-viewer'],
     ] as const) {
       const organization = await tx.demoOrganization.upsert({
         where: { name },
@@ -144,8 +151,12 @@ export async function seedTenantDemo(): Promise<void> {
         create: {
           organizationId,
           userId: user.id,
-          role: name === 'Alpha' ? 'tenant-editor' : 'tenant-viewer',
+          role,
         },
+      })
+      await tx.demoMembership.updateMany({
+        where: { organizationId, userId: user.id, role: legacyRole },
+        data: { role },
       })
       const email = 'author@example.com'
       const author = await tx.demoTenantAuthor.upsert({
