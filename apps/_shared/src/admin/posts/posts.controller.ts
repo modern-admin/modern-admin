@@ -27,6 +27,16 @@ const slugify = (text: string): string =>
 
 @AdminResource({
   source: () => adminSource('posts'),
+  views: {
+    kanban: {
+      groupBy: 'published',
+      columns: [
+        { value: false, label: 'recordViews:draft' },
+        { value: true, label: 'recordViews:published' },
+      ],
+    },
+    calendar: { dateProperty: 'publishedAt' },
+  },
   analytics: { rollups: true },
   navigation: { icon: 'FileText', group: 'Content' },
   relatedResources: [{ resourceId: 'comments', foreignKey: 'postId' }],

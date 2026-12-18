@@ -192,6 +192,23 @@ describe('PrismaAiTaskStore', () => {
     expect(await aiTaskStore.list({ status: ['pending', 'running'] })).toHaveLength(2)
   })
 
+  it('fills a limited input search from multiple pages of newer tasks', async () => {
+    const prisma = fakePrisma()
+    const { aiTaskStore } = setupPrismaSystem(prisma as never)
+    const enqueue = (tenantScope: string, conversationId: string) =>
+      aiTaskStore.enqueue({ kind: 'assistant-chat', input: { tenantScope, conversationId } })
+    const original = await enqueue('alpha', 'reports')
+    for (let i = 0; i < 100; i++) await enqueue('beta', 'reports')
+    await enqueue('alpha', 'another chat')
+
+    expect(
+      await aiTaskStore.listByInput(
+        { tenantScope: 'alpha', conversationId: 'reports' },
+        { limit: 1 },
+      ),
+    ).toEqual([original])
+  })
+
   it('deduplicates idempotency keys and atomically claims pending work', async () => {
     const prisma = fakePrisma()
     const { aiTaskStore } = setupPrismaSystem(prisma as never)
@@ -249,5 +266,36 @@ describe('setupPrismaSystem', () => {
     delete prisma['maLog']
     const sys = setupPrismaSystem(prisma as never, { models: { log: 'customLog' } })
     expect(sys.logStore).toBeDefined()
+  })
+})
+
+describe('optional organization columns', () => {
+  it('uses the original query shape on clients generated before tenancy support', async () => {
+    const prisma = fakePrisma()
+    const { webhookStore } = setupPrismaSystem(prisma)
+    const hook = await webhookStore.create({
+      name: 'single',
+      url: 'https://example.com',
+      events: [],
+    })
+    expect(prisma.maWebhook.rows[0]).not.toHaveProperty('tenantId')
+    expect(await webhookStore.get(hook.id)).toEqual(hook)
+    expect(await webhookStore.list()).toEqual([hook])
+    expect(() => webhookStore.forTenant('a')).toThrow('tenantId')
+  })
+
+  it('keeps global and tenant webhooks separate on the extended schema', async () => {
+    const prisma = fakePrisma()
+    Object.assign(prisma.maWebhook, { fields: { tenantId: {} } })
+    const { webhookStore } = setupPrismaSystem(prisma)
+    const alpha = webhookStore.forTenant('alpha')
+    const beta = webhookStore.forTenant('beta')
+    const hook = await alpha.create({ name: 'a', url: 'https://example.com', events: [] })
+    expect(await alpha.get(hook.id)).toEqual(hook)
+    expect(await beta.get(hook.id)).toBeNull()
+    expect(await webhookStore.list()).toEqual([])
+    await expect(beta.update(hook.id, { name: 'b' })).rejects.toThrow()
+    await expect(beta.delete(hook.id)).rejects.toThrow()
+    expect(await alpha.list()).toEqual([hook])
   })
 })

@@ -18,8 +18,11 @@ export class DrizzleLogStore implements IQueryableLogStore {
   ) {}
 
   async record(entry: ActionLogEntry): Promise<void> {
+    if (entry.tenantId && !('tenantId' in this.table))
+      throw new Error('Tenant audit requires maLog.tenantId')
     await this.db.insert(this.table).values({
       id: entry.id ?? uuidv7(),
+      ...(entry.tenantId ? { tenantId: entry.tenantId } : {}),
       resourceId: entry.resourceId,
       action: entry.action,
       recordId: entry.recordId ?? null,
@@ -33,6 +36,10 @@ export class DrizzleLogStore implements IQueryableLogStore {
 
   async list(filter: Parameters<IQueryableLogStore['list']>[0] = {}): Promise<ActionLogEntry[]> {
     const conds: SQL[] = []
+    if (filter.tenantId) {
+      if (!('tenantId' in this.table)) throw new Error('Tenant audit requires maLog.tenantId')
+      conds.push(eq(this.table.tenantId, filter.tenantId))
+    }
     if (filter.resourceId) conds.push(eq(this.table.resourceId, filter.resourceId))
     if (filter.recordId) conds.push(eq(this.table.recordId, filter.recordId))
     if (filter.userId) conds.push(eq(this.table.userId, filter.userId))

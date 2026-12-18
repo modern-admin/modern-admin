@@ -11,7 +11,7 @@
  *
  *   DELETE /admin/api/resources/:resourceId/actions/upload?field=<path>&key=<key>
  *     Cancels a still-pending upload (uploaded but not yet saved). Calls
- *     `PendingUploadsRegistry.cancel(key)` which deletes the file from
+ *     the pending registry, which deletes the file from
  *     storage. No-op (404) if the key is no longer pending — protects already
  *     persisted files from being deleted via this endpoint.
  *
@@ -25,6 +25,8 @@ import {
   Controller,
   Delete,
   ForbiddenException,
+  Get,
+  Header,
   HttpCode,
   Inject,
   InternalServerErrorException,
@@ -40,19 +42,35 @@ import {
 import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
 import type { IncomingMessage } from 'node:http'
 import Busboy from 'busboy'
+import { z } from 'zod'
 import { ForbiddenError, ResourceNotFoundError, type ModernAdmin } from '@modern-admin/core'
 import { MODERN_ADMIN, ModernAdminAuthGuard } from '@modern-admin/nest'
 import { UploadProviderRegistry } from '../registry.js'
-import { PendingUploadsRegistry } from '../pending-registry.js'
+import { sharedPendingUploads } from '../shared-pending-uploads.js'
 import { isUnsafeKey, sanitizeFilename } from '../path-safety.js'
 import { mimeMatches } from '../mime.js'
+import {
+  countMediaReferences,
+  fitsMediaField,
+  isMediaLibraryKey,
+  mediaLibrary,
+} from '../media-library.js'
 import { UPLOAD_MODULE_OPTIONS, type ModernAdminUploadModuleOptions } from './upload.tokens.js'
 import type { UploadedFile, UploadedFileInfo } from '../types.js'
+import type { CurrentAdmin } from '@modern-admin/core'
 
 /** Default hard cap on a single buffered file (bytes) — 25 MiB. */
 const DEFAULT_MAX_FILE_SIZE = 25 * 1024 * 1024
 /** Default cap on files per multipart request for `isArray` properties. */
 const DEFAULT_MAX_FILES = 20
+
+type UploadRequest = IncomingMessage & { currentAdmin?: CurrentAdmin }
+const libraryQueryZ = z.object({
+  field: z.string().min(1),
+  recordId: z.string().min(1).optional(),
+  search: z.string().max(255).default(''),
+  before: z.string().max(128).optional(),
+})
 
 /** Server-side limits enforced while parsing a multipart upload. */
 interface ParseLimits {
@@ -177,7 +195,7 @@ function parseAllFiles(req: IncomingMessage, limits: ParseLimits): Promise<Uploa
 
 @ApiTags('Admin / Uploads')
 @ApiCookieAuth('session')
-@Controller('admin/api/resources/:resourceId/actions')
+@Controller('admin/api/resources/:resourceId')
 @UseGuards(ModernAdminAuthGuard)
 export class UploadController {
   constructor(
@@ -192,7 +210,7 @@ export class UploadController {
    * @param field       Property path (e.g. `'avatar'` / `'gallery'`)
    * @param req         Raw Express / Node.js `IncomingMessage`
    */
-  @Post('upload')
+  @Post('actions/upload')
   async upload(
     @Param('resourceId') resourceId: string,
     @Query('field') field: string,
@@ -227,14 +245,14 @@ export class UploadController {
         : undefined
       // A custom `uploadPath` could still produce a traversal/absolute key —
       // reject at the boundary (the provider also contains it defensively).
-      if (computedKey !== undefined && isUnsafeKey(computedKey)) {
+      if (
+        computedKey !== undefined &&
+        (isUnsafeKey(computedKey) || isMediaLibraryKey(computedKey))
+      ) {
         throw new BadRequestException('Computed upload key is not allowed')
       }
       const key = await registered.provider.upload(file, computedKey)
-      // Track as pending — it will be confirmed by `new.after`/`edit.after`
-      // when the form is saved, or cleaned up by the sweeper when the TTL
-      // expires (whichever comes first).
-      PendingUploadsRegistry.track(key, providerId, ttlMs)
+      await sharedPendingUploads(this.admin)?.track(key, providerId, ttlMs)
       const url = await registered.provider.getUrl(key)
       results.push({ key, url, name: file.originalName, size: file.size, mimeType: file.mimeType })
     }
@@ -250,7 +268,7 @@ export class UploadController {
    * has been confirmed via the action hooks it can no longer be removed via
    * this endpoint — only via the regular edit/delete actions.
    */
-  @Delete('upload')
+  @Delete('actions/upload')
   @HttpCode(204)
   async cancel(
     @Param('resourceId') resourceId: string,
@@ -258,14 +276,122 @@ export class UploadController {
     @Query('key') key: string,
   ): Promise<void> {
     if (!key) throw new BadRequestException('Missing "key" query parameter')
-    if (isUnsafeKey(key)) throw new BadRequestException('Invalid "key" query parameter')
+    if (isUnsafeKey(key) || isMediaLibraryKey(key)) {
+      throw new BadRequestException('Invalid "key" query parameter')
+    }
     // Validate that the resource/field is actually upload-enabled. This avoids
     // leaking the existence of arbitrary resource ids to unauthenticated callers
     // (the auth guard already requires authentication).
-    this.resolveProperty(resourceId, field)
-    const cancelled = await PendingUploadsRegistry.cancel(key)
+    const { providerId } = this.resolveProperty(resourceId, field)
+    const cancelled = await sharedPendingUploads(this.admin)?.cancel(key, providerId)
     if (!cancelled) {
       throw new NotFoundException('Key is not pending — already saved or unknown')
+    }
+  }
+
+  @Get('media-library')
+  @Header('Cache-Control', 'private, no-store')
+  async listMedia(
+    @Param('resourceId') resourceId: string,
+    @Query() query: unknown,
+    @Req() req: UploadRequest,
+  ) {
+    const { catalog, config, input } = await this.resolveLibrary(resourceId, query, req)
+    return catalog.list(config, input.search.trim(), input.before)
+  }
+
+  @Post('media-library')
+  async uploadMedia(
+    @Param('resourceId') resourceId: string,
+    @Query() query: unknown,
+    @Req() req: UploadRequest,
+  ): Promise<UploadedFileInfo> {
+    const { catalog, config } = await this.resolveLibrary(resourceId, query, req)
+    const [file] = await parseAllFiles(req, {
+      maxFiles: 1,
+      maxFileSize: Math.min(
+        this.moduleOptions.maxFileSize ?? DEFAULT_MAX_FILE_SIZE,
+        config.maxSize ?? Infinity,
+      ),
+      mimeTypes: config.mimeTypes,
+    })
+    return catalog.upload(config, file!)
+  }
+
+  @Get('media-library/usage')
+  @Header('Cache-Control', 'private, no-store')
+  async mediaUsage(
+    @Param('resourceId') resourceId: string,
+    @Query() query: unknown,
+    @Req() req: UploadRequest,
+  ): Promise<{ count: number }> {
+    const { catalog, config, principal } = await this.resolveLibrary(resourceId, query, req)
+    const key = z.object({ key: z.string().max(128) }).safeParse(query)
+    if (!key.success) throw new BadRequestException('Invalid media library key')
+    const asset = await catalog.find(config.mediaLibrary, key.data.key)
+    if (!asset || !fitsMediaField(asset, config)) throw new NotFoundException()
+    const abort = new AbortController()
+    const disconnect = (): void => abort.abort()
+    req.socket.once('close', disconnect)
+    try {
+      return {
+        count: await countMediaReferences(
+          this.admin,
+          principal,
+          config.mediaLibrary,
+          asset.key,
+          abort.signal,
+        ),
+      }
+    } finally {
+      req.socket.off('close', disconnect)
+    }
+  }
+
+  private async resolveLibrary(resourceId: string, query: unknown, req: UploadRequest) {
+    const parsed = libraryQueryZ.safeParse(query)
+    if (!parsed.success) throw new BadRequestException('Invalid media library query')
+    const input = parsed.data
+    const principal = req.currentAdmin
+    if (!principal || this.admin.options.tenancy) throw new ForbiddenException()
+    const catalog = mediaLibrary(this.admin)
+    let resource
+    try {
+      resource = this.admin.findResource(resourceId)
+    } catch (error) {
+      if (error instanceof ResourceNotFoundError) throw new NotFoundException()
+      throw error
+    }
+    const action = input.recordId ? 'edit' : 'new'
+    const record = input.recordId ? await resource.findOne(input.recordId) : undefined
+    if (
+      (input.recordId && !record) ||
+      !(await this.admin.canAccess(resourceId, action, principal, record ?? undefined))
+    ) {
+      throw new ForbiddenException()
+    }
+    const property = resource.decorate().getPropertyByKey(input.field)
+    if (
+      !property ||
+      property.isDisabled() ||
+      !property.isVisibleIn(action) ||
+      !(await property.isAccessible({
+        admin: this.admin,
+        resource,
+        currentAdmin: principal,
+        cache: this.admin.cache,
+        record,
+      }))
+    ) {
+      throw new ForbiddenException()
+    }
+    const { registered } = this.resolveProperty(resourceId, input.field)
+    if (!catalog || !registered.mediaLibrary) throw new NotFoundException()
+    return {
+      catalog,
+      config: { ...registered, mediaLibrary: registered.mediaLibrary },
+      input,
+      principal,
     }
   }
 

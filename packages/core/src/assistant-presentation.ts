@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { AssistantDocument } from './assistant-document.js'
 
 // Data-only contract shared by chat clients and workers. A presentation cannot
 // specify arbitrary renderers, URLs, callbacks or resource actions.
@@ -107,6 +108,7 @@ export type AssistantBlock =
   | z.infer<typeof assistantTextBlockZ>
   /** The title is the validated .md filename. Content is download-only. */
   | { kind: 'markdown'; title: string; content: string; bytes: number }
+  | { kind: 'document'; title: string; document: AssistantDocument }
   | { kind: 'metric'; title: string; value: number; source: string }
   | {
       kind: 'table'

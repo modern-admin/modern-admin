@@ -1,3 +1,5 @@
+import type { ActionContext } from './action.js'
+
 /** Bump when a cached response wire shape changes incompatibly. Old entries
  * remain isolated and expire naturally under the provider TTL. */
 export const CACHE_KEY_VERSION = 'v1'
@@ -48,3 +50,9 @@ export const recordCacheKey = (resourceId: string, recordId: string): string =>
 
 export const searchCacheKey = (resourceId: string, query: string): string =>
   cacheKey('search', resourceId, query)
+
+export function actionCacheKey(context: ActionContext, key: string): string {
+  const { tenant, currentAdmin } = context
+  if (!tenant) return key
+  return context.admin.tenantCacheKey(key, currentAdmin, tenant)
+}

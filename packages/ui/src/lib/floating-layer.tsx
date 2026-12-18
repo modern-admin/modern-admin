@@ -1,39 +1,4 @@
-// Shared plumbing for floating layers (popover / select / dropdown menu) so
-// they survive mobile browsers. Two problems, two helpers:
-//
-//  - `LayerContainerProvider` lets a modal surface (Dialog / Sheet) advertise
-//    its own DOM node as the portal target for nested floating content. Radix
-//    modal layers wrap their content in `react-remove-scroll`, which only lets
-//    touch-scroll through inside that subtree — a popover portaled to
-//    `document.body` renders and clicks fine but cannot be scrolled with a
-//    finger while the sheet is open.
-//  - `useViewportCollisionPadding` folds the mobile browser's chrome (URL bar,
-//    on-screen keyboard) into Radix's `collisionPadding`. Collision detection
-//    measures against the layout viewport, whose top edge sits *under* the URL
-//    bar; `visualViewport.offsetTop` is exactly the hidden strip, so a popover
-//    that flips above its trigger no longer lands behind browser chrome.
-
 import * as React from 'react'
-
-const LayerContainerContext = React.createContext<HTMLElement | null>(null)
-
-export function LayerContainerProvider({
-  container,
-  children,
-}: {
-  container: HTMLElement | null
-  children: React.ReactNode
-}): React.ReactElement {
-  return (
-    <LayerContainerContext.Provider value={container}>{children}</LayerContainerContext.Provider>
-  )
-}
-
-/** Portal target for floating content: the nearest modal surface, or
- *  `undefined` to let Radix fall back to `document.body`. */
-export function usePortalContainer(): HTMLElement | undefined {
-  return React.useContext(LayerContainerContext) ?? undefined
-}
 
 export interface ViewportInsets {
   top: number

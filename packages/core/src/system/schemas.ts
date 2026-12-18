@@ -19,6 +19,7 @@ import { z } from 'zod'
  * on the schema.
  */
 export const actionLogEntryZ = z.object({
+  tenantId: z.string().min(1).optional(),
   /**
    * Stable identifier — assigned by the writer (`actionLoggingPlugin`)
    * via `uuidv7()` so React lists keyed by entry can stay stable across

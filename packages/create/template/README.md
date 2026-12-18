@@ -12,7 +12,7 @@ separate frontend deployment is required.
 - **Better Auth** (email/password + API keys) via `@modern-admin/auth-better-auth`.
 - **Static SPA** at `/admin` via `@modern-admin/web`.
 - **Optional Redis cache** for cross-instance invalidation.
-- Empty resource list — add your own (see _Adding resources_ below).
+- Prisma model discovery, with optional resource customization (see _Adding resources_ below).
 
 ## Prerequisites
 
@@ -146,50 +146,27 @@ Do not merge or delete colliding users automatically.
 
 1. Add the model to `prisma/schema.prisma` (or `prisma db pull` from
    your live database) and re-run `bun run db:migrate`.
-2. Create `src/resources/<name>.resource.ts`:
+2. Add a `resources` entry in `ModernAdminModule.forRoot` to customize the discovered model:
 
    ```ts
-   import { Module } from '@nestjs/common'
-   import { AdminResource } from '@modern-admin/nest'
-   import type { PrismaResourceConfig } from '@modern-admin/adapter-prisma'
-   import { dmmf, prisma } from '../db.js'
+   // src/admin.module.ts
+   const product = dmmf.datamodel.models.find((model) => model.name === 'Product')
+   if (!product) throw new Error('Product model is missing from the Prisma schema')
 
-   const prismaSource =
-     (modelName: string): (() => PrismaResourceConfig) =>
-     () => {
-       const model = dmmf.datamodel.models.find((m) => m.name === modelName)
-       if (!model) throw new Error(`[admin] Prisma model "${modelName}" not found`)
-       const lowerFirst = (s: string): string =>
-         s.length === 0 ? s : s.charAt(0).toLowerCase() + s.slice(1)
-       return {
-         model,
-         client: prisma,
-         clientKey: lowerFirst(modelName),
-         enums: dmmf.datamodel.enums,
-       }
-     }
-
-   @AdminResource({
-     source: prismaSource('Product'),
-     navigation: { icon: 'Package', group: 'Catalog' },
-     listProperties: ['name', 'price', 'stock', 'updatedAt'],
-   })
-   export class ProductResource {}
-
-   @Module({ controllers: [ProductResource] })
-   export class ProductsAdminModule {}
+   // Inside ModernAdminModule.forRoot({ ... })
+   resources: [
+     {
+       resource: { model: product, client: prisma, enums: dmmf.datamodel.enums },
+       options: {
+         navigation: { icon: 'Package', group: 'Catalog' },
+         listProperties: ['name', 'price', 'stock', 'updatedAt'],
+       },
+     },
+   ],
    ```
 
-3. Import the new `…AdminModule` in `src/admin.module.ts`:
-
-   ```ts
-   import { ProductsAdminModule } from './resources/product.resource.js'
-
-   @Module({
-     imports: [ModernAdminModule.forRoot({/* … */}), ProductsAdminModule],
-   })
-   export class AdminModule {}
-   ```
+This entry replaces the discovered `Product` resource. Keep the Prisma model ID
+`MaRole` registered while using `rolesResourceId: 'MaRole'`.
 
 ## Deploying
 

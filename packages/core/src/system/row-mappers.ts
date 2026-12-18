@@ -29,6 +29,7 @@ import type {
 
 export interface LogRow {
   id: string
+  tenantId?: string | null
   resourceId: string
   action: string
   recordId: string | null
@@ -42,6 +43,7 @@ export interface LogRow {
 
 export const rowToLogEntry = (row: LogRow): ActionLogEntry => ({
   id: row.id,
+  ...(row.tenantId ? { tenantId: row.tenantId } : {}),
   resourceId: row.resourceId,
   action: row.action,
   ...(row.recordId !== null ? { recordId: row.recordId } : {}),

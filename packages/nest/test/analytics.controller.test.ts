@@ -142,7 +142,9 @@ describe('AnalyticsController — access gate', () => {
     const controller = new AnalyticsController(instance)
     const request = body({ to: '2026-01-01T23:59:59.999Z' })
     await scheduler.onModuleDestroy()
-    expect((await controller.timeseries(request, { currentAdmin: admin })).rollup?.cached).toBe(1)
+    const scoped = await controller.timeseries(request, { currentAdmin: admin })
+    expect(scoped.rollup?.cached).toBe(1)
+    expect(scoped.drilldownSupported).toBe(false)
     expect((await controller.timeseries(request, { currentAdmin: viewer })).rollup?.cached).toBe(0)
   })
 

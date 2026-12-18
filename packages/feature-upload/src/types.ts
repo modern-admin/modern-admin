@@ -80,6 +80,8 @@ export interface IUploadProvider {
 export interface UploadPropertyConfig {
   /** Storage provider for this property. */
   provider: IUploadProvider
+  /** Shared catalog name. All properties in a catalog must use the same provider instance. */
+  mediaLibrary?: string
   /**
    * Allowed MIME type patterns (same syntax as the HTML `accept` attribute).
    * Examples: `['image/*']`, `['image/jpeg', 'application/pdf']`.

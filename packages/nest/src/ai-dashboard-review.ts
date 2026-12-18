@@ -13,8 +13,8 @@ import {
 import { z } from 'zod'
 import type { AnalyticsScheduler } from './analytics-scheduler.js'
 
-const key = 'dashboard:v1'
-const hash = (raw: unknown) =>
+export const dashboardConfigKey = 'dashboard:v1'
+export const dashboardRevision = (raw: unknown) =>
   createHash('sha256')
     .update(stableStringify(raw ?? null))
     .digest('hex')
@@ -36,10 +36,10 @@ export class DashboardDraftStore implements IDashboardStore {
   constructor(private readonly config: IConfigStore) {}
   async load() {
     if (!this.snapshot) {
-      const raw = await this.config.get('global', null, key)
+      const raw = await this.config.get('global', null, dashboardConfigKey)
       const before = raw == null ? EMPTY_DASHBOARD : dashboardBlobZ.parse(raw)
       this.snapshot = {
-        base: hash(raw),
+        base: dashboardRevision(raw),
         applyRevision: uuidv7(),
         undoRevision: uuidv7(),
         before,
@@ -64,8 +64,8 @@ export class DashboardDraftStore implements IDashboardStore {
   }
 }
 
-// Legacy host stores without compareAndSet can still serialize decisions and
-// manual saves made through the same instance. Built-in stores also fence DB writes.
+// Serialize decisions for one store instance. Dashboard writes also use the
+// database's compare-and-set to fence writers on other replicas.
 const queues = new WeakMap<IConfigStore, Promise<void>>()
 export function withDashboardLock<T>(store: IConfigStore, operation: () => Promise<T>) {
   const next = (queues.get(store) ?? Promise.resolve()).then(operation)
@@ -79,7 +79,7 @@ export function withDashboardLock<T>(store: IConfigStore, operation: () => Promi
   return next
 }
 
-async function replace(
+export async function replaceDashboardConfig(
   store: IConfigStore,
   user: string | null,
   name: string,
@@ -89,7 +89,7 @@ async function replace(
   const scope = user === null ? 'global' : 'user'
   if (store.compareAndSet) {
     if (await store.compareAndSet(scope, user, name, expected, value)) return
-  } else if (valuesEqual(await store.get(scope, user, name), expected)) {
+  } else if (user !== null && valuesEqual(await store.get(scope, user, name), expected)) {
     await store.set(scope, user, name, value)
     return
   }
@@ -131,7 +131,7 @@ export async function reviewDashboard(
   const decisionKey = 'dashboard-review:' + taskId
   return withDashboardLock(store, async () => {
     const [raw, decision] = await Promise.all([
-      store.get('global', null, key),
+      store.get('global', null, dashboardConfigKey),
       store.get('user', userId, decisionKey),
     ])
     const revision = (raw as { _revision?: string } | undefined)?._revision
@@ -144,7 +144,7 @@ export async function reviewDashboard(
           ? 'applied'
           : revision === undoRevision && valuesEqual(raw, undone)
             ? 'undone'
-            : hash(raw) === base
+            : dashboardRevision(raw) === base
               ? 'pending'
               : 'stale'
     if (action) {
@@ -153,15 +153,16 @@ export async function reviewDashboard(
       // or release the reservation if the write fails.
       if (action !== 'undo') {
         if (decision !== undefined && decision !== 'open') throw new ConflictException()
-        await replace(store, userId, decisionKey, decision, action)
+        await replaceDashboardConfig(store, userId, decisionKey, decision, action)
       }
       if (action === 'discard') status = 'discarded'
       else {
         const target = action === 'apply' ? applied : undone
         try {
-          await replace(store, null, key, raw, target)
+          await replaceDashboardConfig(store, null, dashboardConfigKey, raw, target)
         } catch (error) {
-          if (action === 'apply') await replace(store, userId, decisionKey, 'apply', 'open')
+          if (action === 'apply')
+            await replaceDashboardConfig(store, userId, decisionKey, 'apply', 'open')
           throw error
         }
         analytics?.dashboardSaved(target.charts)

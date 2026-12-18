@@ -1,16 +1,16 @@
 services:
   postgres:
-    image: postgres:19.0-alpine
-    container_name: modern-admin-postgres
+    image: ${MODERN_ADMIN_POSTGRES_IMAGE:-postgres:19.0-alpine}
+    container_name: ${MODERN_ADMIN_POSTGRES_CONTAINER:-modern-admin-postgres}
     restart: unless-stopped
     environment:
       POSTGRES_USER: admin
       POSTGRES_PASSWORD: admin
       POSTGRES_DB: modern_admin
     ports:
-      - '5432:5432'
+      - '${MODERN_ADMIN_POSTGRES_BIND:-5432}:5432'
     volumes:
-      - postgres-data:/var/lib/postgresql
+      - '${MODERN_ADMIN_POSTGRES_DATA:-postgres-data}:/var/lib/postgresql'
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U admin -d modern_admin']
       interval: 5s
@@ -18,13 +18,13 @@ services:
       retries: 5
 
   redis:
-    image: redis:8.12.2-alpine
-    container_name: modern-admin-redis
+    image: ${MODERN_ADMIN_REDIS_IMAGE:-redis:8.12.2-alpine}
+    container_name: ${MODERN_ADMIN_REDIS_CONTAINER:-modern-admin-redis}
     restart: unless-stopped
     ports:
-      - '6379:6379'
+      - '${MODERN_ADMIN_REDIS_BIND:-6379}:6379'
     volumes:
-      - redis-data:/data
+      - '${MODERN_ADMIN_REDIS_DATA:-redis-data}:/data'
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 5s

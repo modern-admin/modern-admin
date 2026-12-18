@@ -1,3 +1,4 @@
+import { saveDashboard } from './_dashboard.js'
 // UI coverage for the dashboard chart builder on `/` (HomePage).
 //
 // The dashboard is stored GLOBALLY on the server
@@ -27,7 +28,7 @@ const EMPTY_DASHBOARD = { version: 1, charts: [], groups: [] }
 
 /** Wipe the global dashboard blob so each test starts clean. */
 async function resetDashboard(request: APIRequestContext): Promise<void> {
-  const res = await request.put(adminApi('/dashboard'), { data: EMPTY_DASHBOARD })
+  const res = await saveDashboard(request, adminApi('/dashboard'), { data: EMPTY_DASHBOARD })
   expect(res.ok(), 'reset dashboard').toBeTruthy()
 }
 
@@ -73,7 +74,7 @@ async function seedDashboard(
   request: APIRequestContext,
   blob: { charts?: Record<string, unknown>[]; groups?: Record<string, unknown>[] },
 ): Promise<void> {
-  const res = await request.put(adminApi('/dashboard'), {
+  const res = await saveDashboard(request, adminApi('/dashboard'), {
     data: { version: 1, charts: blob.charts ?? [], groups: blob.groups ?? [] },
   })
   expect(res.ok(), 'seed dashboard').toBeTruthy()
@@ -721,7 +722,6 @@ test.describe('Dashboard chart builder — UI', () => {
       step: 'second',
       timeRange: { preset: '1m' },
       refreshSeconds: 5,
-      missingValues: 'gap',
       thresholds: { steps: [{ from: 1 }, { from: 2 }] },
     })
     await expect.poll(() => windows.at(-1)! - windows[0]!, { timeout: 10000 }).toBeGreaterThan(4000)

@@ -158,6 +158,33 @@ describe('assistant jobs', () => {
     expect(await aiTaskStore.get(pending.taskId)).toMatchObject({ status: 'failed' })
   })
 
+  test('workers in another deployment cannot claim or fail an assistant task', async () => {
+    const deployment = (namespace: string) =>
+      new ModernAdmin({
+        tenancy: {
+          namespace,
+          resolve: async () => ({ tenantId: 'alpha', role: 'viewer', accessVersion: '1' }),
+        },
+      })
+    const admin = deployment('shop')
+    const { service, job, configStore, aiTaskStore, aiAssistant } = fixture(undefined, admin)
+    const otherWorker = new AiAssistantService(deployment('library'), {
+      configStore,
+      aiTaskStore,
+      aiAssistant,
+    })
+    const principal = await admin.resolveTenantPrincipal(user, 'alpha')
+    const { taskId } = await service.enqueueChat([...messages], principal, uuidv7())
+    const delivery = job()
+
+    await expect(otherWorker.runChatJob(delivery)).rejects.toBeInstanceOf(ForbiddenException)
+    expect(await otherWorker.failStalledChatJob(delivery, true)).toBe(false)
+    expect((await aiTaskStore.get(taskId))?.status).toBe('pending')
+
+    await expect(service.runChatJob(delivery)).resolves.toMatchObject({ text: 'ok' })
+    expect((await aiTaskStore.get(taskId))?.status).toBe('succeeded')
+  })
+
   test('a cancellation during generation blocks late dashboard writes and completion', async () => {
     const { service, aiTaskStore, configStore, send, job } = fixture(async ({ tools }) => {
       await aiTaskStore.updateStatus(job().taskId, { status: 'cancelled' })
@@ -286,11 +313,12 @@ describe('assistant jobs', () => {
     expect(responses.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
     expect((await service.dashboardReview(second, manager)).status).toBe('stale')
     const manual = new DashboardController({ configStore })
-    const { dashboard } = await manual.load()
+    const { dashboard, revision } = await manual.load()
     expect(dashboard.groups[0]?.name).toBe('Draft')
     await manual.save(
       { ...dashboard, groups: [{ ...dashboard.groups[0], name: 'Manual' }] },
       { currentAdmin: manager },
+      `"${revision}"`,
     )
     await expect(service.dashboardReview(first, manager, 'undo')).rejects.toBeInstanceOf(
       ConflictException,
@@ -314,7 +342,8 @@ describe('assistant jobs', () => {
         },
       ],
     }
-    await manual.save(before, { currentAdmin: manager })
+    const { revision } = await manual.load()
+    await manual.save(before, { currentAdmin: manager }, `"${revision}"`)
     const conversation = uuidv7()
     const { taskId } = await service.enqueueChat(
       [...messages],
@@ -509,6 +538,265 @@ describe('assistant presentations', () => {
     expect((await service.getTask(taskId, user)).output?.presentation).toEqual(result.presentation)
     expect((await service.getTask(taskId, manager)).output).not.toHaveProperty('presentation')
     expect((await service.listChatHistory(user))[0]?.presentations).toEqual([{ taskId, index: 1 }])
+  })
+
+  test('creates an HTML document from authorized data and revises its saved blocks in the same transcript', async () => {
+    const admin = new ModernAdmin({
+      resources: [
+        new FakeResource({
+          name: 'orders',
+          rows: [
+            { id: 'one', name: 'First' },
+            { id: 'two', name: 'Second' },
+          ],
+        }),
+      ],
+    })
+    const conversation = uuidv7()
+    const draft = (content: object, title = 'Orders') => ({
+      title,
+      theme: { template: 'executive' },
+      pages: [{ title, sections: [{ columns: 2, blocks: [{ span: 2, content }] }] }],
+    })
+    let originalTaskId: string
+    const { service, job } = fixture(async ({ tools, messages: transcript }) => {
+      if (transcript.length === 1) {
+        const { sourceId } = (await call(tools.query_resource, {
+          resourceId: 'orders',
+          action: 'list',
+        })) as { sourceId: string }
+        const table = { kind: 'table', title: 'Items', sourceId, columns: ['name'] }
+        expect(
+          await call(tools.create_report, draft({ ...table, rows: [['Fabricated']] })),
+        ).toHaveProperty('error')
+        expect(
+          await call(tools.create_report, draft({ ...table, columns: ['private'] })),
+        ).toHaveProperty('error')
+        expect(await call(tools.create_report, draft(table))).toMatchObject({
+          ok: true,
+          format: 'report',
+        })
+        expect(
+          await call(tools.create_presentation, draft({ kind: 'heading', title: 'Deck' })),
+        ).toHaveProperty('error')
+      } else {
+        const found = await call(tools.get_document, { taskId: originalTaskId })
+        if (transcript.at(-1)?.content === 'No access') {
+          expect(found).toHaveProperty('error')
+          expect(
+            await call(tools.update_document, {
+              taskId: originalTaskId,
+              ...draft({ kind: 'heading', title: 'Ignored' }),
+            }),
+          ).toHaveProperty('error')
+          return reply
+        }
+        expect(found).toMatchObject({ taskId: originalTaskId })
+        const previous = found as {
+          document: { pages: { sections: { blocks: { id: string }[] }[] }[] }
+        }
+        const blockId = previous.document.pages[0]!.sections[0]!.blocks[0]!.id
+        expect(
+          await call(tools.update_document, {
+            taskId: originalTaskId,
+            ...draft({ kind: 'saved', blockId }, 'Revised orders'),
+            theme: { template: 'executive', mode: 'dark' },
+          }),
+        ).toMatchObject({ ok: true, format: 'report' })
+      }
+      return { ...reply, text: '' }
+    }, admin)
+
+    originalTaskId = (await service.enqueueChat([...messages], user, uuidv7(), 'en', conversation))
+      .taskId
+    const first = await service.runChatJob(job())
+    expect(first.presentation?.blocks).toMatchObject([
+      {
+        kind: 'document',
+        document: {
+          version: 1,
+          format: 'report',
+          pages: [
+            {
+              sections: [
+                {
+                  blocks: [
+                    {
+                      content: { kind: 'table', rows: [['First'], ['Second']] },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ])
+    const next = [...messages, { role: 'assistant' as const, content: first.text }]
+    await service.enqueueChat(
+      [...next, { role: 'user', content: 'Make it dark' }],
+      user,
+      uuidv7(),
+      'en',
+      conversation,
+    )
+    const revised = await service.runChatJob(job(-1))
+    expect(revised.presentation?.blocks).toMatchObject([
+      {
+        kind: 'document',
+        title: 'Revised orders',
+        document: {
+          theme: { mode: 'dark' },
+          pages: [{ sections: [{ blocks: [{ content: { rows: [['First'], ['Second']] } }] }] }],
+        },
+      },
+    ])
+    expect((await service.getTask(originalTaskId, manager)).output).not.toHaveProperty(
+      'presentation',
+    )
+    expect((await service.listChatHistory(user))[0]?.presentations).toHaveLength(2)
+    for (const [principal, otherConversation] of [
+      [manager, conversation],
+      [user, uuidv7()],
+    ] as const) {
+      await service.enqueueChat(
+        [...next, { role: 'user', content: 'No access' }],
+        principal,
+        uuidv7(),
+        'en',
+        otherConversation,
+      )
+      expect((await service.runChatJob(job(-1))).presentation).toBeUndefined()
+    }
+  })
+
+  test('uses the selected row for comparisons from the same source and supports both percentage scales', async () => {
+    const presenter = new AssistantPresenter()
+    const { sourceId } = presenter.source('Sales', [
+      { actual: 100, prior: 95 },
+      { actual: 200, prior: 170, points: 35, ratio: 0.35 },
+    ])
+    const { sourceId: previousSourceId } = presenter.source('Earlier sales', [{ prior: 160 }])
+    const comparison = {
+      kind: 'comparison',
+      sourceId,
+      column: 'actual',
+      row: 1,
+      previousColumn: 'prior',
+    }
+    const blocks = [
+      comparison,
+      { ...comparison, previousRow: 0 },
+      { ...comparison, previousSourceId },
+      { kind: 'metric', sourceId, column: 'points', row: 1, numberFormat: 'percent' },
+      { kind: 'progress', sourceId, column: 'ratio', row: 1, percentScale: 'ratio' },
+    ].map((content) => ({ content: { title: 'Sales', ...content } }))
+    expect(
+      await call(presenter.documentTools.create_report, {
+        title: 'Sales',
+        theme: { template: 'minimal' },
+        pages: [{ title: 'Summary', sections: [{ blocks }] }],
+      }),
+    ).toMatchObject({ ok: true })
+    const block = presenter.finish(uuidv7())?.blocks[0]
+    expect(
+      block?.kind === 'document' && block.document.pages[0]?.sections[0]?.blocks,
+    ).toMatchObject([
+      { content: { value: 200, previous: 170 } },
+      { content: { value: 200, previous: 95 } },
+      { content: { value: 200, previous: 160 } },
+      { content: { value: 35, percentScale: 'points' } },
+      { content: { value: 35 } },
+    ])
+  })
+
+  test('scopes documents and revisions to the active organization and rechecks membership in the worker', async () => {
+    let membership = true
+    const admin = new ModernAdmin({
+      features: { aiAssistant: true },
+      tenancy: {
+        resolve: async (current, tenantId) =>
+          membership && current.id === user.id && tenantId && ['alpha', 'beta'].includes(tenantId)
+            ? { tenantId, role: 'viewer', accessVersion: '1' }
+            : null,
+      },
+    })
+    const alpha = (await admin.resolveTenantPrincipal(user, 'alpha'))!
+    const beta = (await admin.resolveTenantPrincipal(user, 'beta'))!
+    const conversation = uuidv7()
+    const requestId = uuidv7()
+    let taskId: string
+    const { service, job, aiTaskStore } = fixture(async ({ tools, messages: transcript }) => {
+      expect(tools.execute_sql).toBeUndefined()
+      expect(tools.create_dashboard_chart).toBeUndefined()
+      if (transcript.length === 1) {
+        expect(
+          await call(tools.create_presentation, {
+            title: 'Private deck',
+            theme: { template: 'minimal' },
+            pages: [
+              {
+                title: 'First',
+                sections: [{ blocks: [{ content: { kind: 'heading', title: 'Slide' } }] }],
+              },
+            ],
+          }),
+        ).toMatchObject({ ok: true })
+      } else if (transcript.at(-1)?.content === 'Change it here') {
+        expect(await call(tools.get_document, {})).toMatchObject({ taskId })
+      } else {
+        expect(await call(tools.get_document, { taskId })).toHaveProperty('error')
+        expect(await call(tools.get_document, {})).toHaveProperty('error')
+      }
+      return { ...reply, text: '' }
+    }, admin)
+
+    taskId = (await service.enqueueChat([...messages], alpha, requestId, 'en', conversation)).taskId
+    const result = await service.runChatJob(job())
+    expect((await service.getTask(taskId, alpha)).output?.presentation).toEqual(result.presentation)
+    expect(await service.listChatHistory(beta)).toEqual([])
+    await expect(service.getTask(taskId, beta)).rejects.toBeInstanceOf(NotFoundException)
+    const second = await service.enqueueChat(
+      [
+        ...messages,
+        { role: 'assistant', content: result.text },
+        { role: 'user', content: 'Change it' },
+      ],
+      beta,
+      requestId,
+      'en',
+      conversation,
+    )
+    expect(second.taskId).not.toBe(taskId)
+    expect((await service.runChatJob(job(-1))).presentation).toBeUndefined()
+    expect((await admin.toJSON(alpha)).features.aiAssistant).toBe(true)
+    const otherScope = (await aiTaskStore.get(second.taskId))?.input.tenantScope
+    // Put more than a full page of newer tasks for the same owner in beta.
+    for (let i = 0; i < 100; i++) {
+      const task = await aiTaskStore.enqueue({
+        kind: 'assistant-chat',
+        userId: user.id,
+        input: { tenantScope: otherScope, conversationId: conversation },
+      })
+      task.createdAt = '9999-01-01T00:00:00.000Z'
+      await aiTaskStore.updateStatus(task.id, { status: 'succeeded' })
+    }
+    expect(await service.listChatHistory(alpha)).toMatchObject([{ taskId }])
+    await service.enqueueChat(
+      [
+        ...messages,
+        { role: 'assistant', content: result.text },
+        { role: 'user', content: 'Change it here' },
+      ],
+      alpha,
+      uuidv7(),
+      'en',
+      conversation,
+    )
+    await service.runChatJob(job(-1))
+    await service.enqueueChat([...messages], alpha, uuidv7(), 'en', conversation)
+    membership = false
+    await expect(service.runChatJob(job(-1))).rejects.toThrow()
   })
 
   test('allows exactly 10 MiB of UTF-8 Markdown per reply, including across files', async () => {

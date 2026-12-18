@@ -4,6 +4,7 @@
 // Type / WhereInput / Query / Mutation set per resource.
 
 import {
+  GraphQLError,
   GraphQLBoolean,
   GraphQLFloat,
   GraphQLID,
@@ -26,6 +27,8 @@ import {
   BUILT_IN_ACTIONS,
   ForbiddenError,
   RecordNotFoundError,
+  RecordConflictError,
+  type RecordJSON,
   type ActionDescriptor,
   type ActionRequest,
   type BaseProperty,
@@ -50,6 +53,8 @@ export interface GraphqlContext {
   loaders: Map<string, DataLoader<string, unknown>>
   /** Optional realtime bus — required for `*Events` subscriptions to resolve. */
   bus?: IRealtimeBus
+  /** Set by the WebSocket server to verify the session again on delivery. */
+  refreshPrincipal?: () => Promise<CurrentAdmin | undefined>
 }
 
 const GraphQLJSON = new GraphQLScalarType({
@@ -139,7 +144,7 @@ const customActionsOf = (
 ): Array<{ fieldName: string; descriptor: ActionDescriptor }> => {
   const decorator = resource.decorate()
   const out: Array<{ fieldName: string; descriptor: ActionDescriptor }> = []
-  for (const name of Object.keys(decorator.options.actions ?? {})) {
+  for (const name of decorator.actions.keys()) {
     if (name in BUILT_IN_ACTIONS) continue
     const action = decorator.getAction(name)
     if (!action) continue
@@ -455,7 +460,8 @@ const loaderFor = (ctx: GraphqlContext, resource: BaseResource): DataLoader<stri
               },
               ctx.currentAdmin,
             )
-            return (response as { record?: { params: unknown } }).record?.params ?? null
+            const record = (response as { record?: RecordJSON }).record
+            return record ? graphqlRecord(record) : null
           } catch (err) {
             if (err instanceof RecordNotFoundError || err instanceof ForbiddenError) return null
             throw err
@@ -513,6 +519,13 @@ export interface BuildGraphqlSchemaOptions {
   extensions?: ReadonlyArray<GraphqlExtensionFactory>
 }
 
+const recordVersion = Symbol('recordVersion')
+function graphqlRecord(record: Pick<RecordJSON, 'params' | 'version'>) {
+  return record.version === undefined
+    ? record.params
+    : { ...record.params, [recordVersion]: record.version }
+}
+
 export const buildGraphqlSchema = (
   admin: ModernAdmin,
   options: BuildGraphqlSchemaOptions = {},
@@ -522,16 +535,42 @@ export const buildGraphqlSchema = (
   const createInputs = new Map<string, GraphQLInputObjectType>()
   const updateInputs = new Map<string, GraphQLInputObjectType>()
   const whereCriterionTypes = buildWhereCriterionTypes()
+  const resources = admin.options.tenancy
+    ? admin.resources.filter((resource) => resource.decorate().options.tenancy?.mode !== 'platform')
+    : admin.resources
 
   // First pass: object types so reference resolvers can target them.
-  for (const resource of admin.resources) {
+  for (const resource of resources) {
     const id = resource.decorate().id
     const typeName = toTypeName(id)
+    const policy = admin.options.tenancy ? resource.decorate().options.tenancy : undefined
+    const lifecycle = resource.decorate().options
+    const properties = resource
+      .properties()
+      .filter(
+        (property) =>
+          property.path() !== lifecycle.recycleBin?.field &&
+          property.path() !== lifecycle.optimisticLock?.field,
+      )
+      .filter((property) => policy?.mode !== 'tenant' || property.path() !== policy.field)
     objectTypes.set(
       id,
       new GraphQLObjectType<unknown, GraphqlContext>({
         name: typeName,
-        fields: () => buildPropertyFields(resource.properties()),
+        fields: () => ({
+          ...buildPropertyFields(properties),
+          ...(lifecycle.optimisticLock
+            ? {
+                modernAdminVersion: {
+                  type: GraphQLString,
+                  description:
+                    'Version required by the next update. Reload the record after a conflict.',
+                  resolve: (source: unknown) =>
+                    (source as { [recordVersion]?: string })[recordVersion],
+                },
+              }
+            : {}),
+        }),
       }),
     )
     whereInputs.set(
@@ -539,21 +578,21 @@ export const buildGraphqlSchema = (
       new GraphQLInputObjectType({
         name: `${typeName}WhereInput`,
         description: `Structured filters for ${typeName}. Conditions on different fields are combined with AND.`,
-        fields: () => buildWhereInputFields(resource.properties(), whereCriterionTypes),
+        fields: () => buildWhereInputFields(properties, whereCriterionTypes),
       }),
     )
     createInputs.set(
       id,
       new GraphQLInputObjectType({
         name: `${typeName}CreateInput`,
-        fields: () => buildCreateInputFields(resource.properties()),
+        fields: () => buildCreateInputFields(properties),
       }),
     )
     updateInputs.set(
       id,
       new GraphQLInputObjectType({
         name: `${typeName}UpdateInput`,
-        fields: () => buildUpdateInputFields(resource.properties()),
+        fields: () => buildUpdateInputFields(properties),
       }),
     )
   }
@@ -562,7 +601,7 @@ export const buildGraphqlSchema = (
   ;(admin as unknown as { _gqlTypes?: Map<string, GraphQLObjectType> })._gqlTypes = objectTypes
 
   // Second pass: attach reference resolvers using the now-built object types.
-  for (const resource of admin.resources) {
+  for (const resource of resources) {
     const id = resource.decorate().id
     const type = objectTypes.get(id)
     if (type) attachReferenceResolvers(type, resource, admin)
@@ -608,7 +647,7 @@ export const buildGraphqlSchema = (
     }),
   })
 
-  for (const resource of admin.resources) {
+  for (const resource of resources) {
     const id = resource.decorate().id
     const lower = id.charAt(0).toLowerCase() + id.slice(1)
     const objType = objectTypes.get(id)!
@@ -646,8 +685,8 @@ export const buildGraphqlSchema = (
           },
           ctx.currentAdmin,
         )
-        const records = (response as { records?: Array<{ params: unknown }> }).records ?? []
-        return records.map((r) => r.params)
+        const records = (response as { records?: RecordJSON[] }).records ?? []
+        return records.map(graphqlRecord)
       },
     }
 
@@ -668,7 +707,8 @@ export const buildGraphqlSchema = (
             },
             ctx.currentAdmin,
           )
-          return (response as { record?: { params: unknown } }).record?.params ?? null
+          const record = (response as { record?: RecordJSON }).record
+          return record ? graphqlRecord(record) : null
         } catch (err) {
           if (err instanceof RecordNotFoundError) return null
           throw err
@@ -716,7 +756,7 @@ export const buildGraphqlSchema = (
           },
           ctx.currentAdmin,
         )
-        return (response as { record: { params: unknown } }).record.params
+        return graphqlRecord((response as { record: RecordJSON }).record)
       },
     }
 
@@ -725,17 +765,33 @@ export const buildGraphqlSchema = (
       args: {
         id: { type: new GraphQLNonNull(GraphQLID) },
         input: { type: new GraphQLNonNull(updateInput) },
+        ...(resource.decorate().options.optimisticLock
+          ? {
+              expectedVersion: { type: new GraphQLNonNull(GraphQLString) },
+            }
+          : {}),
       },
       async resolve(_src, args, ctx) {
-        const response = await ctx.admin.invoke(
-          {
-            params: { resourceId: id, recordId: String(args.id), action: 'edit' },
-            method: 'patch',
-            payload: args.input as Record<string, unknown>,
-          },
-          ctx.currentAdmin,
-        )
-        return (response as { record: { params: unknown } }).record.params
+        try {
+          const response = await ctx.admin.invoke(
+            {
+              params: { resourceId: id, recordId: String(args.id), action: 'edit' },
+              method: 'patch',
+              ...(typeof args.expectedVersion === 'string'
+                ? { expectedVersion: args.expectedVersion }
+                : {}),
+              payload: args.input as Record<string, unknown>,
+            },
+            ctx.currentAdmin,
+          )
+          return graphqlRecord((response as { record: RecordJSON }).record)
+        } catch (error) {
+          if (error instanceof RecordConflictError)
+            throw new GraphQLError(error.message, {
+              extensions: { code: 'RECORD_CONFLICT' },
+            })
+          throw error
+        }
       },
     }
 
@@ -774,21 +830,22 @@ export const buildGraphqlSchema = (
         )
       }
 
-      mutationFields[fieldName] = {
-        type: GraphQLJSON,
-        description: `Run the custom ${actionType} action "${actionName}" on ${id}.`,
-        args,
-        async resolve(_src, resolveArgs, ctx) {
-          return ctx.admin.invoke(
-            {
-              params: actionParams(id, actionName, actionType, resolveArgs),
-              method: 'post',
-              payload: (resolveArgs.payload as Record<string, unknown> | undefined) ?? {},
-            },
-            ctx.currentAdmin,
-          )
-        },
-      }
+      if (actionName !== 'trash' || !resource.decorate().options.recycleBin)
+        mutationFields[fieldName] = {
+          type: GraphQLJSON,
+          description: `Run the custom ${actionType} action "${actionName}" on ${id}.`,
+          args,
+          async resolve(_src, resolveArgs, ctx) {
+            return ctx.admin.invoke(
+              {
+                params: actionParams(id, actionName, actionType, resolveArgs),
+                method: 'post',
+                payload: (resolveArgs.payload as Record<string, unknown> | undefined) ?? {},
+              },
+              ctx.currentAdmin,
+            )
+          },
+        }
 
       queryFields[fieldName] = {
         type: GraphQLJSON,
@@ -816,7 +873,7 @@ export const buildGraphqlSchema = (
     subscriptionFields[`${lower}Events`] = {
       type: new GraphQLNonNull(RealtimeEventType),
       args: { kind: { type: GraphQLString } },
-      subscribe(_src, args, ctx) {
+      async subscribe(_src, args, ctx) {
         if (!ctx.bus) {
           throw new Error(
             'GraphQL subscriptions require a realtime bus — pass `bus` to ModernAdminGraphqlModule.forRoot({ subscriptions: { bus } }).',
@@ -825,7 +882,37 @@ export const buildGraphqlSchema = (
         const kindArg = args.kind as string | undefined
         const kind =
           kindArg === 'created' || kindArg === 'updated' || kindArg === 'deleted' ? kindArg : null
-        return createRealtimeAsyncIterator(ctx.bus, { resourceId: id, kind })
+        const tenant = ctx.admin.tenantContext(ctx.currentAdmin)
+        if (
+          ctx.admin.options.tenancy &&
+          (!tenant || !(await ctx.admin.canAccess(id, 'list', ctx.currentAdmin)))
+        ) {
+          throw new ForbiddenError()
+        }
+        return createRealtimeAsyncIterator(ctx.bus, {
+          resourceId: id,
+          kind,
+          ...(tenant
+            ? {
+                tenantId: tenant.tenantId,
+                tenantNamespace: ctx.admin.options.tenancy?.namespace ?? ctx.admin.rootPath,
+                authorize: async () => {
+                  const principal = ctx.refreshPrincipal
+                    ? await ctx.refreshPrincipal()
+                    : await ctx.admin.resolveTenantPrincipal(
+                        ctx.currentAdmin,
+                        tenant.tenantId,
+                        true,
+                      )
+                  return (
+                    !!principal &&
+                    ctx.admin.tenantContext(principal)?.tenantId === tenant.tenantId &&
+                    ctx.admin.canAccess(id, 'list', principal)
+                  )
+                },
+              }
+            : {}),
+        })
       },
       resolve: (payload) => payload,
     }
@@ -843,7 +930,7 @@ export const buildGraphqlSchema = (
   // `Upload` scalar so they don't have to redeclare it.
   const extensionContext: ExtensionContext = { Upload: GraphQLUpload }
   const extraTypes: GraphQLObjectType[] = []
-  for (const factory of options.extensions ?? []) {
+  for (const factory of (admin.options.tenancy ? [] : options.extensions) ?? []) {
     const ext: GraphqlSchemaExtension =
       typeof factory === 'function' ? factory(extensionContext) : factory
     if (ext.queries) {

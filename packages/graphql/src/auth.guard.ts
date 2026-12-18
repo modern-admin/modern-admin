@@ -1,13 +1,15 @@
 import {
   type CanActivate,
   type ExecutionContext,
+  ForbiddenException,
   Inject,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common'
-import { MODERN_ADMIN, type ModernAdmin } from '@modern-admin/core'
+import { ForbiddenError, MODERN_ADMIN, requestedTenant, type ModernAdmin } from '@modern-admin/core'
 
 interface AdminRequest {
+  headers?: Record<string, unknown>
   currentAdmin?: unknown
   [key: string]: unknown
 }
@@ -21,7 +23,19 @@ export class ModernAdminGraphqlAuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<AdminRequest>()
     const currentAdmin = await this.admin.auth.getCurrentUser(request)
     if (!currentAdmin) throw new UnauthorizedException()
-    request.currentAdmin = currentAdmin
+    if (!this.admin.options.tenancy) {
+      request.currentAdmin = currentAdmin
+      return true
+    }
+    try {
+      request.currentAdmin = await this.admin.resolveTenantPrincipal(
+        currentAdmin,
+        requestedTenant(request.headers),
+      )
+    } catch (error) {
+      if (error instanceof ForbiddenError) throw new ForbiddenException()
+      throw error
+    }
     return true
   }
 }

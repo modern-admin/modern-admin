@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
 /**
@@ -379,22 +380,30 @@ test.describe('RelatedRecordsTabs — customers show page', () => {
       const dialog = page.getByRole('dialog', { name: /export records/i })
       await expect(dialog).toBeVisible({ timeout: 10_000 })
 
-      const downloadPromise = page.waitForEvent('download', { timeout: 30_000 })
-      await dialog.getByRole('button', { name: /^json/i }).click()
+      const start = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/posts/exports') && response.request().method() === 'POST',
+      )
+      await dialog.getByRole('button', { name: 'JSON', exact: true }).click()
+      const started = await start
+      expect(started.ok()).toBeTruthy()
+      expect(started.request().postDataJSON().query.filters.authorId).toEqual({
+        operator: 'eq',
+        value: customerId,
+      })
+      const downloadButton = dialog
+        .getByRole('listitem')
+        .first()
+        .getByRole('button', { name: 'Download JSON' })
+      await expect(downloadButton).toBeVisible({ timeout: 15_000 })
+      const downloadPromise = page.waitForEvent('download')
+      await downloadButton.click()
       const download = await downloadPromise
       expect(download.suggestedFilename()).toMatch(/^posts-\d{8}-\d{6}\.json$/)
 
-      const path = `playwright/.artifacts/${download.suggestedFilename()}`
-      await download.saveAs(path)
-      const fs = await import('node:fs/promises')
-      const body = await fs.readFile(path, 'utf8')
-      // `recordsToJson` prepends a `// Query: …` JSONC comment carrying the
-      // active query — the locked FK filter has to be in there.
-      const [comment] = body.split('\n')
-      expect(comment).toContain('authorId')
-      expect(comment).toContain(customerId)
-
-      const parsed = JSON.parse(body.replace(/^\s*\/\/[^\n]*\n/, '')) as Array<{ id: string }>
+      const parsed = JSON.parse(await readFile((await download.path())!, 'utf8')) as Array<{
+        id: string
+      }>
       expect(parsed.length).toBe(expectedIds.size)
       const leaked = parsed.map((r) => String(r.id)).filter((id) => !expectedIds.has(id))
       expect(leaked, `export leaked posts of other customers: ${leaked.join(', ')}`).toEqual([])

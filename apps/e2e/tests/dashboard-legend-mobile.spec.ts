@@ -1,3 +1,4 @@
+import { saveDashboard } from './_dashboard.js'
 // Guards the mobile layout of a many-series time-series chart.
 //
 // Recharts' own `<Legend>` is laid out *inside* the chart box, so every
@@ -24,7 +25,7 @@ async function putDashboard(
   request: APIRequestContext,
   charts: Record<string, unknown>[],
 ): Promise<void> {
-  const res = await request.put(adminApi('/dashboard'), {
+  const res = await saveDashboard(request, adminApi('/dashboard'), {
     data: { version: 1, charts, groups: [] },
   })
   expect(res.ok()).toBeTruthy()

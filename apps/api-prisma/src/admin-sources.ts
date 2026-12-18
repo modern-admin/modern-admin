@@ -27,6 +27,7 @@ import { registerAdminSources } from '@modern-admin/app-shared'
 import type { PrismaResourceConfig } from '@modern-admin/adapter-prisma'
 import { dmmf, prisma } from './db.js'
 import { DEMO_PROBES_RESOURCE } from './demo-probes.module.js'
+import { DEMO_LIFECYCLE_RESOURCE } from './demo-lifecycle.module.js'
 
 const lowerFirst = (s: string): string =>
   s.length === 0 ? s : s.charAt(0).toLowerCase() + s.slice(1)
@@ -46,6 +47,8 @@ const MODEL_TO_LOGICAL: Record<string, string> = {
   ProductTag: 'productTags',
   RegionalContent: 'regionalContent',
   Favorite: 'favorites',
+  DemoTenantAuthor: 'tenantAuthors',
+  DemoTenantPost: 'tenantPosts',
 }
 
 /**
@@ -56,7 +59,7 @@ const MODEL_TO_LOGICAL: Record<string, string> = {
  * the FK→reference map produced by the adapter uses the same logical
  * ids that `findResource` understands.
  */
-const buildPrismaSource =
+export const buildPrismaSource =
   (modelName: string, logicalId: string): (() => PrismaResourceConfig) =>
   () => {
     const model = dmmf.datamodel.models.find((m) => m.name === modelName)
@@ -96,4 +99,5 @@ registerAdminSources({
   regionalContent: buildPrismaSource('RegionalContent', 'regionalContent'),
   favorites: buildPrismaSource('Favorite', 'favorites'),
   [DEMO_PROBES_RESOURCE]: buildPrismaSource('DemoProbe', DEMO_PROBES_RESOURCE),
+  [DEMO_LIFECYCLE_RESOURCE]: buildPrismaSource('DemoLifecycleRecord', DEMO_LIFECYCLE_RESOURCE),
 })

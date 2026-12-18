@@ -12,10 +12,13 @@ import {
   Pie,
   PieChart,
   ReferenceLine,
+  Rectangle,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
+  type ActiveDotProps,
+  type BarShapeProps,
 } from 'recharts'
 import { cn } from '../lib/utils.js'
 
@@ -287,6 +290,7 @@ export interface TimeSeriesChartSeries {
   key: string
   /** Human-readable label shown in legend / tooltip. */
   label: string
+  tooltipHint?: string
   /**
    * Aligned points — every series MUST share the same `date` axis
    * (null values mark gaps). `sourceDate` marks re-plotted points (previous-
@@ -308,6 +312,7 @@ export interface TimeSeriesChartLabels {
   noData?: string
   showAll?: string
   hideAll?: string
+  openRecords?: string
 }
 
 export type TimeSeriesChartVisualisation = 'area' | 'line' | 'bar'
@@ -329,6 +334,9 @@ export interface TimeSeriesChartProps {
    * overflow the axis gutter.
    */
   axisValueFormatter?: (value: number) => string
+  allowDecimals?: boolean
+  /** Resolve the action for a plotted point, if the caller can open its records. */
+  pointAction?: (date: string, key: string, sourceDate?: string) => (() => void) | undefined
   /**
    * BCP-47 tag driving the default number formatting — grouping separators
    * and the compact-notation suffixes (`12,5 тыс.` vs `12.5K`). Defaults to
@@ -424,6 +432,8 @@ export function TimeSeriesChart({
   labelFormatter,
   valueFormatter,
   axisValueFormatter,
+  allowDecimals = true,
+  pointAction,
   locale,
   visualisation,
   labels,
@@ -539,6 +549,44 @@ export function TimeSeriesChart({
     return compactAxisFormat(locale)(n)
   }
 
+  const actionProps = (
+    s: TimeSeriesChartSeries,
+    row: Record<string, unknown> | undefined,
+  ): React.SVGProps<SVGGElement> | undefined => {
+    if (!pointAction || typeof row?.date !== 'string') return undefined
+    const sourceDate = row[`${s.key}__src`]
+    const date = typeof sourceDate === 'string' ? sourceDate : undefined
+    const action = pointAction(row.date, s.key, date)
+    if (!action) return undefined
+    const pointDate = date ?? row.date
+    return {
+      role: 'button',
+      tabIndex: 0,
+      'aria-label': `${labels?.openRecords ?? 'Open records'} · ${s.label} · ${labelFormatter?.(pointDate) ?? pointDate}`,
+      className:
+        'cursor-pointer focus-visible:[&>:last-child]:stroke-foreground focus-visible:[&>:last-child]:stroke-2',
+      onClick: action,
+      onKeyDown: (event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        action()
+      },
+    }
+  }
+
+  const activeDot = (s: TimeSeriesChartSeries, color: string | undefined, radius: number) =>
+    pointAction
+      ? ({ cx, cy, payload }: ActiveDotProps) => {
+          const action = actionProps(s, payload)
+          return (
+            <g {...action}>
+              {action && <circle cx={cx} cy={cy} r={10} fill="transparent" />}
+              <circle cx={cx} cy={cy} r={radius} fill={color} stroke="var(--background)" />
+            </g>
+          )
+        }
+      : { r: radius }
+
   return (
     <div className={cn('w-full', height === 'fill' && 'flex h-full flex-col', className)}>
       <div
@@ -593,7 +641,7 @@ export function TimeSeriesChart({
               tickLine={false}
               axisLine={false}
               tickFormatter={(v) => formatAxisValue(Number(v))}
-              allowDecimals
+              allowDecimals={allowDecimals}
             />
             <Tooltip
               contentStyle={TOOLTIP_STYLE}
@@ -607,8 +655,10 @@ export function TimeSeriesChart({
                 const key = (item as { dataKey?: unknown })?.dataKey
                 const row = (item as { payload?: Record<string, unknown> })?.payload
                 const src = typeof key === 'string' && row ? row[`${key}__src`] : undefined
-                const displayName =
-                  typeof src === 'string'
+                const hint = series.find((s) => s.key === key)?.tooltipHint
+                const displayName = hint
+                  ? `${String(name)} · ${hint}`
+                  : typeof src === 'string'
                     ? `${String(name)} · ${labelFormatter ? labelFormatter(src) : src}`
                     : name
                 return [formatValue(value as number | string), displayName]
@@ -635,7 +685,7 @@ export function TimeSeriesChart({
                         ? { r: 2 }
                         : false
                     }
-                    activeDot={{ r: 3 }}
+                    activeDot={activeDot(s, color, 3)}
                     legendType="none"
                     hide={isHidden(s)}
                     isAnimationActive={animateChart}
@@ -658,7 +708,7 @@ export function TimeSeriesChart({
                         ? { r: 2 }
                         : false
                     }
-                    activeDot={{ r: 4 }}
+                    activeDot={activeDot(s, color, 4)}
                     hide={isHidden(s)}
                     isAnimationActive={animateChart}
                     animationDuration={300}
@@ -675,6 +725,31 @@ export function TimeSeriesChart({
                     fillOpacity={isDimmed(s) ? 0.25 : 1}
                     radius={[3, 3, 0, 0] as never}
                     maxBarSize={48}
+                    onClick={
+                      pointAction
+                        ? ({ payload }) => {
+                            const date = payload?.date
+                            if (typeof date === 'string') pointAction(date, s.key)?.()
+                          }
+                        : undefined
+                    }
+                    activeBar={
+                      pointAction
+                        ? ({ x, y, width, height, payload }: BarShapeProps) => (
+                            <g {...actionProps(s, payload)} onClick={undefined}>
+                              <Rectangle
+                                x={x}
+                                y={y}
+                                width={width}
+                                height={height}
+                                fill={color}
+                                fillOpacity={isDimmed(s) ? 0.25 : 1}
+                                radius={[3, 3, 0, 0]}
+                              />
+                            </g>
+                          )
+                        : undefined
+                    }
                     hide={isHidden(s)}
                     isAnimationActive={animateChart}
                     animationDuration={300}
@@ -697,7 +772,7 @@ export function TimeSeriesChart({
                       ? { r: 2 }
                       : false
                   }
-                  activeDot={{ r: 4 }}
+                  activeDot={activeDot(s, color, 4)}
                   hide={isHidden(s)}
                   isAnimationActive={animateChart}
                   animationDuration={300}

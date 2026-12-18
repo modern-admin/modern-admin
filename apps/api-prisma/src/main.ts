@@ -13,19 +13,40 @@
 //     boots the app with that flag set).
 
 import { bootstrapApp } from '@modern-admin/app-shared'
+import {
+  AnalyticsAlertsService,
+  MODERN_ADMIN_OPTIONS,
+  type ModernAdminModuleOptions,
+} from '@modern-admin/nest'
 import { auth, seedDemoUser } from './auth.js'
-import { AppModule } from './app.module.js'
+import { AppModule, tenantDemo } from './app.module.js'
 import { seedDemoIfEnabled } from './seed-demo.js'
+import { seedDemoAlert } from './seed-demo-alert.js'
+import { demoDashboardEnabled } from './demo-probes.module.js'
+import { seedDemoLifecycle } from './demo-lifecycle.module.js'
 import { seedDemoDashboardIfEnabled } from './seed-demo-dashboard.js'
 
 void bootstrapApp({
   AppModule,
   auth,
   label: 'modern-admin/api-prisma',
+  ...(tenantDemo ? { uploadsDir: false } : {}),
   preBootstrap: async () => {
     await seedDemoUser()
-    await seedDemoIfEnabled()
-    await seedDemoDashboardIfEnabled()
+    if (tenantDemo) await tenantDemo.seedTenantDemo()
+    else {
+      await seedDemoIfEnabled()
+      await seedDemoLifecycle()
+      await seedDemoDashboardIfEnabled()
+    }
+  },
+  afterListen: async (app) => {
+    if (!tenantDemo && demoDashboardEnabled) {
+      const { configStore } = app.get<ModernAdminModuleOptions>(MODERN_ADMIN_OPTIONS)
+      await seedDemoAlert(app.get(AnalyticsAlertsService), configStore).catch((error: unknown) => {
+        console.warn('[modern-admin/api-prisma] Could not seed the demo alert', error)
+      })
+    }
   },
   openApi: {
     title: 'Modern Admin — Prisma Reference API',

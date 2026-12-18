@@ -20,11 +20,11 @@ export function generateBuckets(fromIso: string, toIso: string, step: TimeSeries
     for (let time = first; time <= last; time += ms) out.push(new Date(time).toISOString())
     return out
   }
-  const cur = startOf(new Date(fromIso), step)
+  let cur = startOf(new Date(fromIso), step)
   const end = startOf(new Date(toIso), step)
   while (cur.getTime() <= end.getTime()) {
     out.push(ymd(cur))
-    advance(cur, step)
+    cur = nextBucket(cur, step)
   }
   return out
 }
@@ -146,9 +146,12 @@ function startOf(d: Date, step: TimeSeriesStep): Date {
   return new Date(truncateDate(d, step))
 }
 
-function advance(d: Date, step: TimeSeriesStep): void {
+export function nextBucket(start: Date, step: Exclude<TimeSeriesStep, 'all'>): Date {
+  const ms = subdayMillis(step)
+  const d = new Date(+start + (ms ?? 0))
   if (step === 'day') d.setUTCDate(d.getUTCDate() + 1)
   else if (step === 'week') d.setUTCDate(d.getUTCDate() + 7)
   else if (step === 'month') d.setUTCMonth(d.getUTCMonth() + 1)
   else if (step === 'year') d.setUTCFullYear(d.getUTCFullYear() + 1)
+  return d
 }

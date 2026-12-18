@@ -15,15 +15,31 @@ export class PrismaWebhookStore implements IWebhookStore {
   constructor(
     private readonly webhookDelegate: PrismaDelegate<WebhookRow>,
     private readonly deliveryDelegate: PrismaDelegate<DeliveryRow>,
+    private readonly tenantId: string | null | undefined = webhookDelegate.fields &&
+    'tenantId' in webhookDelegate.fields
+      ? null
+      : undefined,
   ) {}
 
+  private get scope() {
+    return this.tenantId === undefined ? {} : { tenantId: this.tenantId }
+  }
+
+  forTenant(tenantId: string): IWebhookStore {
+    if (this.tenantId === undefined) throw new Error('Tenant webhooks require MaWebhook.tenantId')
+    return new PrismaWebhookStore(this.webhookDelegate, this.deliveryDelegate, tenantId)
+  }
+
   async list(): Promise<Webhook[]> {
-    const rows = await this.webhookDelegate.findMany({ orderBy: { createdAt: 'desc' } })
+    const rows = await this.webhookDelegate.findMany({
+      ...(this.tenantId !== undefined ? { where: this.scope } : {}),
+      orderBy: { createdAt: 'desc' },
+    })
     return rows.map(rowToWebhook)
   }
 
   async get(id: string): Promise<Webhook | null> {
-    const row = await this.webhookDelegate.findUnique({ where: { id } })
+    const row = await this.webhookDelegate.findUnique({ where: { id, ...this.scope } })
     return row ? rowToWebhook(row) : null
   }
 
@@ -31,6 +47,7 @@ export class PrismaWebhookStore implements IWebhookStore {
     const row = await this.webhookDelegate.create({
       data: {
         id: uuidv7(),
+        ...this.scope,
         name: input.name,
         url: input.url,
         events: input.events,
@@ -56,17 +73,19 @@ export class PrismaWebhookStore implements IWebhookStore {
     if (patch.headers !== undefined) data['headers'] = patch.headers
     if (patch.filters !== undefined) data['filters'] = patch.filters
     if (patch.payloadFields !== undefined) data['payloadFields'] = patch.payloadFields
-    const row = await this.webhookDelegate.update({ where: { id }, data })
+    const row = await this.webhookDelegate.update({ where: { id, ...this.scope }, data })
     return rowToWebhook(row)
   }
 
   async delete(id: string): Promise<void> {
-    await this.webhookDelegate.delete({ where: { id } })
+    await this.webhookDelegate.delete({ where: { id, ...this.scope } })
   }
 
   async recordDelivery(
     delivery: Omit<WebhookDelivery, 'id' | 'createdAt'>,
   ): Promise<WebhookDelivery> {
+    if (this.tenantId !== undefined && !(await this.get(delivery.webhookId)))
+      throw new Error('Webhook not found')
     const row = await this.deliveryDelegate.create({
       data: {
         id: uuidv7(),
@@ -86,7 +105,7 @@ export class PrismaWebhookStore implements IWebhookStore {
 
   async listDeliveries(webhookId: string, limit = 50): Promise<WebhookDelivery[]> {
     const rows = await this.deliveryDelegate.findMany({
-      where: { webhookId },
+      where: { webhookId, ...(this.tenantId !== undefined ? { webhook: this.scope } : {}) },
       orderBy: { createdAt: 'desc' },
       take: limit,
     })

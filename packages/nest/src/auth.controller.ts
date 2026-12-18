@@ -1,11 +1,18 @@
 import { Controller, Get, Inject, Req, UseGuards } from '@nestjs/common'
 import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger'
-import { type ModernAdmin, type CurrentAdmin } from '@modern-admin/core'
+import {
+  ForbiddenError,
+  requestedTenant,
+  type ModernAdmin,
+  type CurrentAdmin,
+  type TenantMembership,
+} from '@modern-admin/core'
 import { MODERN_ADMIN } from './tokens.js'
-import { AllowApiKey, ModernAdminAuthGuard } from './auth.guard.js'
+import { AllowApiKey, ModernAdminAuthGuard, TenantEndpoint } from './auth.guard.js'
 
 interface AdminRequest {
   currentAdmin?: CurrentAdmin
+  headers?: Record<string, unknown>
 }
 
 /**
@@ -26,8 +33,11 @@ export class AuthController {
   @ApiOperation({ summary: 'Resolve the current authenticated admin' })
   @Get('me')
   @UseGuards(ModernAdminAuthGuard)
+  @TenantEndpoint('discovery')
   @AllowApiKey()
-  me(@Req() req: AdminRequest): { user: CurrentAdmin } {
+  async me(
+    @Req() req: AdminRequest,
+  ): Promise<{ user: CurrentAdmin; organizations?: TenantMembership[]; organizationId?: string }> {
     // Guard guarantees presence; the bang is just to satisfy the type.
     // The role's permission matrix is deliberately *not* returned: the SPA
     // decides what to render from `/admin/api/config`, whose action
@@ -35,7 +45,33 @@ export class AuthController {
     // Shipping the raw matrix as well invited a second, divergent copy of the
     // same verdict — and handed an authenticated caller the whole map of what
     // it may not do, for no UI gain.
-    return { user: req.currentAdmin! }
+    const user = req.currentAdmin!
+    const tenancy = this.admin.options.tenancy
+    if (!tenancy || user.apiKey != null) return { user }
+    const organizations = (await tenancy.list?.(user)) ?? []
+    const selected = requestedTenant(req.headers)
+    // The parallel config request has exactly the same header. Only report an
+    // automatic selection when the resolver can also make it without a header.
+    if (
+      !tenancy.list ||
+      (selected === undefined
+        ? organizations.length === 1
+        : organizations.some(({ id }) => id === selected))
+    ) {
+      try {
+        const principal = await this.admin.resolveTenantPrincipal(user, selected)
+        const organizationId = this.admin.tenantContext(principal)?.tenantId
+        if (
+          principal &&
+          organizationId &&
+          (!tenancy.list || organizations.some(({ id }) => id === organizationId))
+        )
+          return { user: principal, organizations, organizationId }
+      } catch (error) {
+        if (!(error instanceof ForbiddenError)) throw error
+      }
+    }
+    return { user, organizations }
   }
 
   @ApiOperation({ summary: 'Public auth UI metadata (login providers etc.)' })

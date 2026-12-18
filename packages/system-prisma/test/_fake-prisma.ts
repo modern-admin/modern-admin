@@ -78,6 +78,7 @@ export class FakeDelegate {
   async findMany(args: any = {}): Promise<any[]> {
     let rows = this.rows.filter((r) => matches(r, args.where))
     if (args.orderBy) rows = sortRows(rows, args.orderBy)
+    if (args.cursor) rows = rows.slice(rows.findIndex((row) => matches(row, args.cursor)))
     if (typeof args.skip === 'number') rows = rows.slice(args.skip)
     if (typeof args.take === 'number') rows = rows.slice(0, args.take)
     return rows.map((r) => ({ ...r }))

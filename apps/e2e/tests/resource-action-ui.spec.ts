@@ -63,12 +63,11 @@ test.describe('Resource-action UI — products.bulkRepriceUi', () => {
     await expect(refresh).toBeVisible()
     await expect(page.getByRole('button', { name: /^actions$/i })).toBeVisible()
 
-    // Table-specific controls stay out of the first-record empty state, and
-    // Create is rendered only once inside that state rather than duplicated
-    // in the toolbar.
+    // Keep previously generated exports accessible even when the table is empty.
+    // Create is rendered only once, inside the empty state.
     await expect(page.getByRole('button', { name: /^filters$/i })).toHaveCount(0)
     await expect(page.getByRole('button', { name: /^columns$/i })).toHaveCount(0)
-    await expect(page.getByRole('button', { name: /^export$/i })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^export$/i })).toBeVisible()
     await expect(page.getByRole('button', { name: /^new$/i })).toHaveCount(1)
 
     const refreshRequest = page.waitForRequest(

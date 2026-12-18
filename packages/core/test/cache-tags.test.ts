@@ -18,10 +18,17 @@ import { describe, expect, test } from 'bun:test'
 import { ModernAdmin } from '../src/modern-admin.js'
 import { BaseProperty } from '../src/adapters/base-property.js'
 import type { CacheSetOptions, ICacheProvider } from '../src/ports/cache-provider.js'
-import type { ActionRequest, ListActionResponse, RecordActionResponse } from '../src/actions'
+import type {
+  ActionContext,
+  ActionRequest,
+  ListActionResponse,
+  RecordActionResponse,
+} from '../src/actions'
 import type { Adapter } from '../src/factories/resources-factory.js'
 import { FakeDatabase, FakeResource, type FakeTable } from './_helpers/fake-adapter.js'
 import { uuidv7 } from '../src/utils/uuid.js'
+import { actionCacheKey } from '../src/actions/cache-keys.js'
+import { recordTag } from '../src/actions/cache-runtime.js'
 
 const adapter = { Database: FakeDatabase, Resource: FakeResource } as unknown as Adapter
 
@@ -78,6 +85,46 @@ const listReq = (resourceId: string): ActionRequest => ({
 const showReq = (resourceId: string, recordId: string): ActionRequest => ({
   params: { resourceId, action: 'show', recordId },
   method: 'get',
+})
+
+test('organization cache entries survive unrelated mutations and fence old reads within the organization', async () => {
+  const cache = new FakeCache()
+  const admin = buildAdmin(cache, [{ name: 'users', rows: [] }])
+  const resource = admin.findResource('users')
+  const tags = [recordTag('users', '1')]
+  const scoped = (tenantId: string) => ({
+    admin,
+    resource,
+    action: resource.decorate().getAction('show')!.toDescriptor(),
+    currentAdmin: { id: 'same-user' },
+    tenant: { tenantId, role: 'editor', accessVersion: '1' },
+    cache,
+    cacheRuntime: admin.cacheRuntime,
+  })
+  const a = scoped('alpha')
+  const b = scoped('beta')
+  const aKey = actionCacheKey(a, 'same-request')
+  const bKey = actionCacheKey(b, 'same-request')
+  const options = (context: ActionContext) => ({
+    ttl: 60,
+    enabled: true,
+    tags: admin.actionCacheTags(context, tags),
+  })
+  await admin.cacheRuntime.read(bKey, options(b), async () => 'beta')
+  const reading = Promise.withResolvers<void>()
+  const finish = Promise.withResolvers<void>()
+  const pending = admin.cacheRuntime.read(aKey, options(a), async () => {
+    reading.resolve()
+    await finish.promise
+    return 'old alpha'
+  })
+  await reading.promise
+  await admin.invalidateResourceCaches('users', ['1'], undefined, a.tenant)
+  finish.resolve()
+  await pending
+  expect(cache.entries.has(aKey)).toBe(false)
+  expect(await cache.get(bKey)).toBe('beta')
+  expect(await admin.cacheRuntime.read(aKey, options(a), async () => 'new alpha')).toBe('new alpha')
 })
 
 describe('cache tag scheme — read actions', () => {
@@ -393,7 +440,64 @@ describe('cache tag scheme — mutation invalidation', () => {
     expect(cache.invalidations).toContain('record:users:1')
   })
 
-  test('custom action without invalidates leaves caches alone', async () => {
+  test('fences an in-flight list read after an unannotated custom submission', async () => {
+    const cache = new FakeCache()
+    const row = { id: '1', name: 'Before' }
+    let finishRead!: () => void
+    let readStarted!: () => void
+    const blocked = new Promise<void>((resolve) => {
+      finishRead = resolve
+    })
+    const started = new Promise<void>((resolve) => {
+      readStarted = resolve
+    })
+    const resource = new FakeResource({ name: 'users', rows: [row] })
+    const find = resource.find.bind(resource)
+    resource.find = async (...args) => {
+      const records = await find(...args)
+      readStarted()
+      await blocked
+      return records
+    }
+    const admin = new ModernAdmin({
+      cache,
+      resources: [
+        {
+          resource,
+          options: {
+            actions: {
+              rename: {
+                actionType: 'record',
+                async handler(request: ActionRequest, context: ActionContext) {
+                  if (request.method === 'get') return {}
+                  const record = await context.record!.update({ name: 'After' })
+                  return { record: record.toJSON() }
+                },
+              },
+            },
+          },
+        },
+      ],
+    })
+    await admin.invoke({
+      params: { resourceId: 'users', action: 'rename', recordId: '1' },
+      method: 'get',
+    })
+    expect(cache.invalidations).toEqual([])
+    const old = admin.invoke<ListActionResponse>(listReq('users'))
+    await started
+    await admin.invoke({
+      params: { resourceId: 'users', action: 'rename', recordId: '1' },
+      method: 'post',
+    })
+    finishRead()
+    expect((await old).records[0]?.params.name).toBe('Before')
+    expect((await admin.invoke<ListActionResponse>(listReq('users'))).records[0]?.params.name).toBe(
+      'After',
+    )
+  })
+
+  test('a read-only custom submission explicitly preserves cached reads', async () => {
     const cache = new FakeCache()
     const admin = new ModernAdmin({
       adapters: [adapter],
@@ -405,6 +509,7 @@ describe('cache tag scheme — mutation invalidation', () => {
             actions: {
               stats: {
                 name: 'stats',
+                invalidates: false,
                 actionType: 'resource' as const,
                 handler: async () => ({ notice: { message: 'ok', type: 'success' as const } }),
               },

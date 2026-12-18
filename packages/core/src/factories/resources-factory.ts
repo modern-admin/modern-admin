@@ -76,6 +76,7 @@ export interface GlobalPlugin {
 }
 
 export interface BuildResourcesArgs {
+  tenancyEnabled?: boolean
   databases?: unknown[]
   resources?: Array<unknown | ResourceWithOptions>
   adapters: Adapter[]
@@ -138,7 +139,7 @@ export class ResourcesFactory {
       })),
       ...fromOptions,
     ]
-    return ResourcesFactory.decorate(merged, plugins)
+    return ResourcesFactory.decorate(merged, plugins, args.tenancyEnabled)
   }
 
   private static convertDatabases(databases: unknown[], adapters: Adapter[]): BaseResource[] {
@@ -180,6 +181,7 @@ export class ResourcesFactory {
   private static decorate(
     items: Array<{ resource: BaseResource; options: ResourceOptions; features: FeatureFn[] }>,
     plugins: GlobalPlugin[] = [],
+    tenancyEnabled = false,
   ): BaseResource[] {
     return items.map(({ resource, options, features }) => {
       const fromFeatures = features.reduce<ResourceOptions>(
@@ -197,7 +199,7 @@ export class ResourcesFactory {
       }, fromFeatures)
 
       const merged = deepMerge(fromPlugins, options, RESOURCE_OPTIONS_ARRAY_STRATEGIES)
-      const decorator = new ResourceDecorator(resource, merged)
+      const decorator = new ResourceDecorator(resource, merged, tenancyEnabled)
       resource.assignDecorator(decorator)
       return resource
     })

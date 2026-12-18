@@ -68,6 +68,7 @@ class FakeSocket {
  * the real gate's contract (false for anonymous / disallowed resources).
  */
 class FakeAdmin {
+  options = {}
   user: CurrentAdmin | null = { id: 'admin-1', role: 'admin' }
   allowed = new Set<string>(['users', 'posts'])
   resources = [{ id: () => 'users' }, { id: () => 'posts' }]
@@ -115,6 +116,36 @@ describe('RealtimeGateway', () => {
     expect(allRoom).toBeDefined()
     expect(resourceRoom!.event).toBe(REALTIME_EVENT)
     expect(resourceRoom!.payload).toEqual(sample)
+  })
+
+  it('isolates identical resource names on a shared bus and stops after session revocation', async () => {
+    admin.options = { tenancy: { namespace: 'host-a' } }
+    Object.assign(admin, {
+      tenantContext: (user: CurrentAdmin) => ({ tenantId: user.organization }),
+      resolveTenantPrincipal: async (user: CurrentAdmin, id: string) => ({
+        ...user,
+        organization: id,
+      }),
+    })
+    const socket = new FakeSocket()
+    socket.data = { currentAdmin: { ...admin.user!, organization: 'alpha' } }
+    await gateway.handleSubscribe({ resourceId: 'users' }, socket)
+    const event = { ...sample, tenantId: 'alpha', tenantNamespace: 'host-a' }
+    await bus.publish(sample)
+    await bus.publish({ ...event, tenantNamespace: 'host-b' })
+    await bus.publish({ ...event, tenantId: 'beta' })
+    expect(socket.emits).toHaveLength(0)
+    await bus.publish(event)
+    expect(socket.emits).toEqual([
+      {
+        event: REALTIME_EVENT,
+        args: [{ kind: sample.kind, resourceId: sample.resourceId, at: sample.at }],
+      },
+    ])
+    admin.user = null
+    await bus.publish(event)
+    expect(socket.emits).toHaveLength(1)
+    expect(server.roomEmits).toHaveLength(0)
   })
 
   it('broadcast() falls back to plain emit when server has no rooms', () => {

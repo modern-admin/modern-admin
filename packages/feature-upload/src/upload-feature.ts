@@ -28,6 +28,9 @@
 
 import {
   appendAfterHook,
+  appendBeforeHook,
+  ValidationError,
+  type Before,
   uuidv7,
   type ActionRequest,
   type ActionResponse,
@@ -36,7 +39,9 @@ import {
 } from '@modern-admin/core'
 import type { UploadFeatureOptions, UploadPropertyConfig } from './types.js'
 import { UploadProviderRegistry } from './registry.js'
+import { protectPendingUploadKeys } from './shared-pending-uploads.js'
 import { PendingUploadsRegistry } from './pending-registry.js'
+import { fitsMediaField, isMediaLibraryKey, mediaLibrary, readFileValue } from './media-library.js'
 
 interface RegisteredProp {
   providerId: string
@@ -55,11 +60,9 @@ type HookFn = (
 
 /** Return non-empty file keys for the given value (handles single + array). */
 function toKeys(value: unknown): string[] {
-  if (value == null || value === '') return []
-  if (Array.isArray(value)) {
-    return value.flatMap((v) => (v == null || v === '' ? [] : [String(v)]))
-  }
-  return [String(value)]
+  return (Array.isArray(value) ? value : [value]).filter(
+    (key): key is string => typeof key === 'string' && key.length > 0,
+  )
 }
 
 // ─── Feature function ─────────────────────────────────────────────────────────
@@ -87,6 +90,7 @@ export function uploadFeature(options: UploadFeatureOptions): FeatureFn {
         provider: config.provider,
         uploadPath: config.uploadPath,
         isArray: config.isArray ?? false,
+        ...(config.mediaLibrary ? { mediaLibrary: config.mediaLibrary } : {}),
         ...(config.mimeTypes ? { mimeTypes: config.mimeTypes } : {}),
         ...(config.maxSize != null ? { maxSize: config.maxSize } : {}),
       })
@@ -106,11 +110,54 @@ export function uploadFeature(options: UploadFeatureOptions): FeatureFn {
           uploadUrlTemplate: urlTmpl,
           uploadMimeTypes: config.mimeTypes ?? null,
           uploadMaxSize: config.maxSize ?? null,
+          ...(config.mediaLibrary ? { uploadMediaLibrary: true } : {}),
         },
       }
     }
 
     // --- Action hooks ---
+
+    // A durable claim precedes the write so cleanup cannot win during commit.
+    const protectUploads: Before = (request, context) => {
+      if (request.method === 'get') return request
+      const beforeHandler = (context.beforeHandler ??= [])
+      beforeHandler.push(async (finalRequest) => {
+        if (!finalRequest.payload) return
+        const submitted = context.resource
+          .build(finalRequest.payload as Record<string, unknown>)
+          .get()
+        for (const [path, { providerId, config }] of registered) {
+          const keys = toKeys(readFileValue(submitted, path))
+          const previousKeys = new Set(toKeys(readFileValue(context.record?.get(), path)))
+          for (const key of new Set(keys.filter(isMediaLibraryKey))) {
+            if (previousKeys.has(key)) continue
+            const property = context.resource.decorate().getPropertyByKey(path)
+            const asset =
+              config.mediaLibrary && !context.tenant
+                ? await mediaLibrary(context.admin)?.find(config.mediaLibrary, key)
+                : undefined
+            if (
+              !asset ||
+              !fitsMediaField(asset, config) ||
+              !property ||
+              property.isDisabled() ||
+              !property.isVisibleIn(context.record ? 'edit' : 'new') ||
+              !(await property.isAccessible(context))
+            ) {
+              const error = { message: 'mediaLibrary:unavailable', type: 'mediaLibraryUnavailable' }
+              throw new ValidationError({ [path]: error }, error)
+            }
+          }
+          await protectPendingUploadKeys(
+            context.admin,
+            path,
+            providerId,
+            keys.filter((key) => !isMediaLibraryKey(key)),
+          )
+        }
+      })
+      return request
+    }
 
     // After new: confirm every freshly-uploaded key against the pending registry.
     const newAfterHook: HookFn = (
@@ -122,7 +169,7 @@ export function uploadFeature(options: UploadFeatureOptions): FeatureFn {
       const params = rec.record?.params ?? {}
       const newKeys: string[] = []
       for (const propPath of registered.keys()) {
-        newKeys.push(...toKeys(params[propPath]))
+        newKeys.push(...toKeys(readFileValue(params, propPath)))
       }
       if (newKeys.length > 0) PendingUploadsRegistry.confirm(newKeys)
       return response
@@ -139,13 +186,13 @@ export function uploadFeature(options: UploadFeatureOptions): FeatureFn {
       const params = rec.record?.params ?? {}
       for (const [propPath, { config }] of registered) {
         const oldKeys = new Set(toKeys(ctx.record?.get(propPath)))
-        const newKeys = toKeys(params[propPath])
+        const newKeys = toKeys(readFileValue(params, propPath))
         // Confirm new keys (possibly fresh uploads).
         if (newKeys.length > 0) PendingUploadsRegistry.confirm(newKeys)
         // Delete keys that were present before and are gone now.
         const newSet = new Set(newKeys)
         for (const k of oldKeys) {
-          if (!newSet.has(k)) {
+          if (!newSet.has(k) && !isMediaLibraryKey(k)) {
             try {
               await config.provider.delete(k)
             } catch {
@@ -163,10 +210,16 @@ export function uploadFeature(options: UploadFeatureOptions): FeatureFn {
       _request: ActionRequest,
       context: unknown,
     ): Promise<ActionResponse> => {
+      if (
+        (context as { resource?: { _decorated?: { options: ResourceOptions } } } | undefined)
+          ?.resource?._decorated?.options.recycleBin
+      )
+        return response
       const ctx = context as { record?: { get(path: string): unknown } }
       for (const [propPath, { config }] of registered) {
         const keys = toKeys(ctx.record?.get(propPath))
         for (const k of keys) {
+          if (isMediaLibraryKey(k)) continue
           try {
             await config.provider.delete(k)
           } catch {
@@ -187,10 +240,12 @@ export function uploadFeature(options: UploadFeatureOptions): FeatureFn {
     const actionOverrides = {
       new: {
         ...existingNew,
+        before: appendBeforeHook(existingNew, protectUploads),
         after: appendAfterHook(existingNew, newAfterHook),
       },
       edit: {
         ...existingEdit,
+        before: appendBeforeHook(existingEdit, protectUploads),
         after: appendAfterHook(existingEdit, editAfterHook),
       },
       delete: {

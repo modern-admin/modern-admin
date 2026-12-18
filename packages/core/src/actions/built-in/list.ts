@@ -1,11 +1,12 @@
+import { calendarWindowZ, type CalendarWindow } from '../../resource-views.js'
 import { Filter } from '../../filter/filter.js'
 import { ValidationError } from '../../errors/validation-error.js'
 import type { Action, ActionRequest, ActionContext, ListActionResponse } from '../action.js'
 import { listTag } from '../cache-runtime.js'
-import { listCacheKey } from '../cache-keys.js'
+import { actionCacheKey, listCacheKey } from '../cache-keys.js'
 import { resolveResourceCacheConfig } from '../../decorators/cache-config.js'
 import type { BaseRecord, BaseResource } from '../../adapters'
-import type { ModernAdmin } from '../../modern-admin.js'
+import { ForbiddenError, ResourceNotFoundError } from '../../errors'
 import { resolveRelationFilters } from '../../filter/resolve-relations.js'
 
 const DEFAULT_PER_PAGE = 20
@@ -33,25 +34,23 @@ const positiveInt = (value: unknown, fallback: number): number => {
 const populateReferences = async (
   records: BaseRecord[],
   resource: BaseResource,
-  admin: ModernAdmin,
+  context: ActionContext,
 ): Promise<void> => {
+  const { admin, currentAdmin, tenant } = context
   if (records.length === 0) return
-  const refs = resource
-    .properties()
-    .filter((p) => p.reference() !== null && !p.isArray() && !p.isId())
+  const refs = (
+    tenant
+      ? resource.decorate().properties.filter((property) => property.property.isStored())
+      : resource.properties()
+  ).filter((p) => p.reference() !== null && !p.isArray() && !p.isId())
   if (refs.length === 0) return
 
   await Promise.all(
     refs.map(async (prop) => {
       const referencedId = prop.reference()
       if (!referencedId) return
-      let referenced: BaseResource
-      try {
-        referenced = admin.findResource(referencedId)
-      } catch {
-        return
-      }
       const path = prop.path()
+      const fields = resource.property(path)?.referenceFields()
       const ids = new Set<string>()
       for (const record of records) {
         const value = record.get(path)
@@ -59,13 +58,29 @@ const populateReferences = async (
         ids.add(String(value))
       }
       if (ids.size === 0) return
-      const related = await referenced.findMany(Array.from(ids))
-      const byId = new Map(related.map((r) => [String(r.id()), r]))
+      let byId: Map<string, BaseRecord>
+      try {
+        const field = tenant
+          ? admin.referenceLookupField(resource, path, referencedId)
+          : fields?.length === 1
+            ? fields[0]
+            : undefined
+        byId =
+          field === null
+            ? new Map()
+            : await admin.loadReferences(referencedId, Array.from(ids), currentAdmin, field)
+      } catch (error) {
+        if (!(error instanceof ResourceNotFoundError || error instanceof ForbiddenError))
+          throw error
+        if (tenant) for (const record of records) delete record.params[path]
+        return
+      }
       for (const record of records) {
         const value = record.get(path)
         if (value == null || value === '') continue
         const found = byId.get(String(value))
         if (found) record.populate(path, found)
+        else if (tenant) delete record.params[path]
       }
     }),
   )
@@ -91,6 +106,7 @@ const handler = async (
   // sort (rather than only forwarding query params) means UI navigation,
   // direct API calls, and cache keys all see the same canonical order.
   const decorator = resource.decorate()
+  const resourceId = context.tenant ? decorator.id : resource.id()
 
   // `isSortable` was a UI hint only: `sortBy` went from the query string
   // straight into the adapter's `orderBy`, so `?sortBy=passwordHash` (or the
@@ -114,12 +130,36 @@ const handler = async (
     }
   }
 
+  const presentation = query.presentation
+  let calendar: (CalendarWindow & { path: string }) | undefined
+  if (presentation === 'kanban' || presentation === 'calendar') {
+    const allowed = await admin.accessiblePropertyPaths(resource, context.currentAdmin)
+    const views = decorator.viewsFor(allowed)
+    if (!views?.[presentation]) throw new ForbiddenError()
+    if (presentation === 'calendar') {
+      const window = calendarWindowZ.safeParse(query.calendarWindow)
+      if (!window.success) {
+        throw new ValidationError({
+          calendarWindow: { type: 'invalid', message: 'validation:invalidDate' },
+        })
+      }
+      calendar = { ...window.data, path: views.calendar!.dateProperty }
+    }
+  }
+
+  const batch = request.listBatch || presentation === 'kanban' || presentation === 'calendar'
   const defaultSort = decorator.options.sort
-  const sortBy = querySortBy ?? defaultSort?.sortBy
-  const direction = querySortBy != null ? queryDirection : defaultSort?.direction
+  const idPath = batch
+    ? resource
+        .properties()
+        .find((prop) => prop.isId())
+        ?.path()
+    : undefined
+  const sortBy = querySortBy ?? calendar?.path ?? defaultSort?.sortBy ?? idPath
+  const direction = querySortBy != null ? queryDirection : calendar ? 'asc' : defaultSort?.direction
 
   const filter = new Filter(filters, resource, { preserveRelationPaths: true })
-  const cacheKey = listCacheKey(resource.id(), {
+  const cacheKey = listCacheKey(resourceId, {
     filters,
     page,
     perPage,
@@ -128,51 +168,78 @@ const handler = async (
   })
   const cfg = resolveResourceCacheConfig(decorator.options, 'list')
 
+  const read = async (): Promise<ListActionResponse> => {
+    let resolvedFilter = await resolveRelationFilters(filter, context)
+    if (resolvedFilter && calendar) {
+      const { from, until, path } = calendar
+      resolvedFilter = resolvedFilter.withConstraints(
+        { [path]: { operator: 'between', from } },
+        { [path]: { operator: 'lt', value: until } },
+      )
+    }
+    const sortOption =
+      sortBy != null
+        ? {
+            sort: {
+              sortBy,
+              ...(direction ? { direction } : {}),
+              ...(idPath && idPath !== sortBy ? { tieBreaker: idPath } : {}),
+            },
+          }
+        : {}
+    const [records, total]: [BaseRecord[], number] = resolvedFilter
+      ? await Promise.all([
+          resource.find(resolvedFilter, {
+            limit: perPage,
+            offset: (page - 1) * perPage,
+            ...sortOption,
+          }),
+          resource.count(resolvedFilter),
+        ])
+      : [[], 0]
+
+    await populateReferences(records, resource, context)
+    if (context.action.name === 'trash') admin.rememberArchivePage(context, records)
+
+    return {
+      records: records.map((r) => r.toJSON()),
+      meta: {
+        total,
+        page,
+        perPage,
+        ...(sortBy ? { sortBy } : {}),
+        ...(direction ? { direction } : {}),
+      },
+    }
+  }
+
+  if (batch) return read()
+
   return cacheRuntime.read<ListActionResponse>(
-    cacheKey,
+    actionCacheKey(context, cacheKey),
     {
       // Relation membership and access depend on several resources. Resolve
       // afresh rather than storing an entry tagged only with this resource.
-      enabled: cfg.enabled && !filter.hasRelations(),
+      enabled:
+        cfg.enabled &&
+        !filter.hasRelations() &&
+        (!context.tenant ||
+          !decorator.properties.some(
+            (property) =>
+              property.property.isStored() && !property.isArray() && property.reference() !== null,
+          )),
       ttl: cfg.ttl,
       jitterRatio: cfg.jitterRatio,
       crossReplicaLock: cfg.crossReplicaLock,
-      tags: [listTag(resource.id())],
+      tags: admin.actionCacheTags(context, [listTag(resourceId)]),
       // A forced refresh reads past the cache. If the rows came back
       // different from what was cached, something wrote to the table
       // outside `invoke()` — every other cached page/filter/record of
       // this resource (and of resources embedding it) is suspect too.
       refresh: request.refresh === true,
-      onChanged: () => admin.invalidateResourceCaches(resource.id()),
+      onChanged: () => admin.invalidateResourceCaches(resourceId, [], undefined, context.tenant),
     },
-    async () => {
-      const resolvedFilter = await resolveRelationFilters(filter, context)
-      const sortOption =
-        sortBy != null ? { sort: { sortBy, ...(direction ? { direction } : {}) } } : {}
-      const [records, total]: [BaseRecord[], number] = resolvedFilter
-        ? await Promise.all([
-            resource.find(resolvedFilter, {
-              limit: perPage,
-              offset: (page - 1) * perPage,
-              ...sortOption,
-            }),
-            resource.count(resolvedFilter),
-          ])
-        : [[], 0]
-
-      await populateReferences(records, resource, admin)
-
-      return {
-        records: records.map((r) => r.toJSON()),
-        meta: {
-          total,
-          page,
-          perPage,
-          ...(sortBy ? { sortBy } : {}),
-          ...(direction ? { direction } : {}),
-        },
-      }
-    },
+    read,
   )
 }
 

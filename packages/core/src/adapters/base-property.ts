@@ -13,6 +13,8 @@ export interface BasePropertyAttrs {
   reference?: string | null
   /** Target columns of a foreign key; null means the target primary key. */
   referenceFields?: readonly string[] | null
+  /** Source columns of a foreign key, in the same order as referenceFields. */
+  referenceSourceFields?: readonly string[] | null
   availableValues?: string[] | null
   subProperties?: BaseProperty[]
 }
@@ -31,6 +33,7 @@ export class BaseProperty {
   > & {
     reference: string | null
     referenceFields: readonly string[] | null
+    referenceSourceFields: readonly string[] | null
     availableValues: string[] | null
     subProperties: BaseProperty[]
   }
@@ -49,6 +52,7 @@ export class BaseProperty {
       position: attrs.position ?? 1,
       reference: attrs.reference ?? null,
       referenceFields: attrs.referenceFields ?? null,
+      referenceSourceFields: attrs.referenceSourceFields ?? null,
       availableValues: attrs.availableValues ?? null,
       subProperties: attrs.subProperties ?? [],
     }
@@ -92,6 +96,10 @@ export class BaseProperty {
 
   referenceFields(): readonly string[] | null {
     return this.attrs.referenceFields
+  }
+
+  referenceSourceFields(): readonly string[] | null {
+    return this.attrs.referenceSourceFields
   }
 
   /** Whether predicates can address this field directly in storage. */

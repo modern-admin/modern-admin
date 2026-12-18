@@ -1,4 +1,4 @@
-import type { FilterMap } from '@modern-admin/core'
+import type { CalendarWindow, FilterMap, ResourceViews } from '@modern-admin/core'
 
 // Wire-shape mirror of `ResourceDecorator#toJSON()` and friends. We re-declare
 // rather than re-import so the React bundle doesn't drag in the full core
@@ -94,6 +94,7 @@ export interface ResourceJSON {
   /** Master switch for the show-page "Related records" section. When
    *  explicitly `false`, the whole block is hidden. Defaults to shown. */
   showRelatedResources?: boolean
+  recycleBin?: true
   properties: PropertyJSON[]
   /**
    * Per-view ordered property paths — the backend's single source of truth for
@@ -103,6 +104,7 @@ export interface ResourceJSON {
    * `visibility`) against older API servers that don't emit it.
    */
   propertyOrder?: Record<LegacyView, string[]> & Partial<Record<'new', string[]>>
+  views?: ResourceViews
   actions: ActionDescriptor[]
 }
 
@@ -113,6 +115,12 @@ export interface CurrentUser {
   role?: string
   avatarUrl?: string
   [claim: string]: unknown
+}
+
+export interface AdminSession {
+  user: CurrentUser
+  organizations?: { id: string; name: string }[]
+  organizationId?: string
 }
 
 /**
@@ -131,6 +139,12 @@ export interface AdminFeatures {
   /** Realtime WS gateway is mounted — the SPA live-invalidates its cache. */
   realtime: boolean
   cache: boolean
+  savedViews: boolean
+  csvImportResources?: string[]
+  backgroundExport?: boolean
+  bulkEditResources?: string[]
+  activity?: boolean
+  analyticsAlerts?: boolean
 }
 
 const ALL_FEATURES_OFF: AdminFeatures = {
@@ -142,6 +156,7 @@ const ALL_FEATURES_OFF: AdminFeatures = {
   mediaGeneration: false,
   realtime: false,
   cache: false,
+  savedViews: false,
 }
 
 /** Defensive resolver for older API servers that don't yet surface
@@ -170,6 +185,7 @@ export interface AdminBrand {
 
 export interface AdminConfig {
   rootPath: string
+  rolesResourceId?: string
   /** Server-side product name from `ModernAdminOptions.branding`. */
   branding?: { companyName?: string }
   auth: Record<string, unknown>
@@ -178,6 +194,7 @@ export interface AdminConfig {
 }
 
 export interface RecordJSON {
+  version?: string
   id: string
   title: string
   params: Record<string, unknown>
@@ -267,6 +284,8 @@ export interface ListQuery {
   sortBy?: string
   direction?: 'asc' | 'desc'
   filters?: FilterMap
+  presentation?: 'kanban' | 'calendar'
+  calendarWindow?: CalendarWindow
 }
 
 /**
@@ -294,6 +313,8 @@ export interface PropertyEditorProps {
   disabled?: boolean
   /** Required for `type: 'file'` properties to route uploads correctly. */
   resourceId?: string
+  /** Existing record whose edit permissions apply when browsing the media library. */
+  recordId?: string
   /**
    * `id` of the editor's focusable control. Record forms pass the field name
    * here so the `<FieldLabel htmlFor=…>` above actually resolves — without it

@@ -23,6 +23,7 @@ import type {
   AdminFeatures,
   CustomActionResponse,
   CurrentUser,
+  AdminSession,
   ListQuery,
   ListResponse,
   RecordResponse,
@@ -31,6 +32,7 @@ import type {
 import { resolveFeatures } from './types.js'
 import {
   AdminApiError,
+  isTransientAdminError,
   type AuthUiProps,
   type AuditLogQuery,
   type AuditLogResponse,
@@ -129,6 +131,10 @@ const linkedResourceIds = (config: AdminConfig | undefined, resourceId: string):
 export const invalidateResourceData = (qc: QueryClient, resourceId: string): void => {
   void qc.invalidateQueries({ queryKey: ['modern-admin', resourceId] })
   const config = qc.getQueryData<AdminConfig>(KEY_CONFIG)
+  if (config?.rolesResourceId === resourceId) {
+    void qc.invalidateQueries({ queryKey: KEY_CONFIG })
+    void qc.invalidateQueries({ queryKey: ['modern-admin', 'saved-views'] })
+  }
   for (const linked of linkedResourceIds(config, resourceId)) {
     void qc.invalidateQueries({ queryKey: ['modern-admin', linked] })
   }
@@ -217,11 +223,16 @@ export const useDistinctValues = (
  */
 const pendingListRefresh = new Set<string>()
 
-export const useRecords = (resourceId: string, query?: ListQuery): UseQueryResult<ListResponse> => {
+export const useRecords = (
+  resourceId: string,
+  query?: ListQuery,
+  options?: { enabled?: boolean; keepPrevious?: boolean },
+): UseQueryResult<ListResponse> => {
   const client = useAdminClient()
   const key = keyList(resourceId, query)
   return useQuery({
     queryKey: key,
+    enabled: options?.enabled,
     queryFn: () => {
       const refresh = pendingListRefresh.delete(hashKey(key))
       return client.list(resourceId, query, refresh ? { refresh: true } : undefined)
@@ -230,7 +241,7 @@ export const useRecords = (resourceId: string, query?: ListQuery): UseQueryResul
     // query loads (and during background invalidations) instead of blanking
     // the table to skeletons. Skeletons show only on the true first load
     // (`isPending`), where there is no prior data to hold.
-    placeholderData: keepPreviousData,
+    placeholderData: options?.keepPrevious === false ? undefined : keepPreviousData,
   })
 }
 
@@ -312,11 +323,16 @@ export const useCreateRecord = (
 
 export const useUpdateRecord = (
   resourceId: string,
-): UseMutationResult<RecordResponse, Error, { id: string; payload: Record<string, unknown> }> => {
+): UseMutationResult<
+  RecordResponse,
+  Error,
+  { id: string; payload: Record<string, unknown>; expectedVersion?: string }
+> => {
   const client = useAdminClient()
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, payload }) => client.update(resourceId, id, payload),
+    mutationFn: ({ id, payload, expectedVersion }) =>
+      client.update(resourceId, id, payload, expectedVersion),
     onSuccess: () => {
       invalidateResourceData(qc, resourceId)
     },
@@ -361,9 +377,12 @@ const KEY_AUTH_UI = ['modern-admin', 'auth', 'ui-props'] as const
 
 export interface CurrentUserResult {
   user: CurrentUser | null
+  organizations?: AdminSession['organizations']
+  organizationId?: string
   isLoading: boolean
   isAuthenticated: boolean
   error: Error | null
+  retry: () => void
 }
 
 /** Resolve the current admin via /admin/api/auth/me. A 401 response surfaces
@@ -371,7 +390,7 @@ export interface CurrentUserResult {
  *  render the login screen. */
 export const useCurrentUser = (): CurrentUserResult => {
   const client = useAdminClient()
-  const query = useQuery<{ user: CurrentUser } | null, Error>({
+  const query = useQuery<AdminSession | null, Error>({
     queryKey: KEY_ME,
     queryFn: async () => {
       try {
@@ -382,16 +401,18 @@ export const useCurrentUser = (): CurrentUserResult => {
       }
     },
     staleTime: 30_000,
-    retry: (failureCount, err) => {
-      if (err instanceof AdminApiError && err.status === 401) return false
-      return failureCount < 1
-    },
+    retry: (failureCount, err) => failureCount < 3 && isTransientAdminError(err),
+    refetchInterval: (query) =>
+      query.state.error && isTransientAdminError(query.state.error) ? 5_000 : false,
   })
   return {
     user: query.data?.user ?? null,
+    ...(query.data?.organizations ? { organizations: query.data.organizations } : {}),
+    ...(query.data?.organizationId ? { organizationId: query.data.organizationId } : {}),
     isLoading: query.isLoading,
     isAuthenticated: !!query.data?.user,
     error: query.error,
+    retry: () => void query.refetch(),
   }
 }
 

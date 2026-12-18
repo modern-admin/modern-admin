@@ -23,3 +23,5 @@ export {
   type SetupUiOptions,
   type SetupUiResult,
 } from './setup-ui.js'
+
+export { doctor, generateCode, upgrade } from './project-tools.js'

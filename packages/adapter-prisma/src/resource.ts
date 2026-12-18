@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import {
   BaseRecord,
   BaseResource,
+  RecordNotFoundError,
   buildDisplaySql,
   isoDate,
   isSampleMetric,
@@ -75,12 +76,19 @@ const isPrismaResourceConfig = (raw: unknown): raw is PrismaResourceConfig =>
 
 const buildForeignKeyReferenceMap = (
   model: DmmfModel,
-): Record<string, { resourceId: string; fields: readonly string[] | null }> => {
-  const map: Record<string, { resourceId: string; fields: readonly string[] | null }> = {}
+): Record<
+  string,
+  { resourceId: string; fields: readonly string[] | null; sourceFields: readonly string[] }
+> => {
+  const map: ReturnType<typeof buildForeignKeyReferenceMap> = {}
   for (const field of model.fields) {
-    if (field.kind !== 'object') continue
-    for (const fk of field.relationFromFields ?? []) {
-      map[fk] = { resourceId: field.type, fields: field.relationToFields ?? null }
+    if (field.kind !== 'object' || !field.relationFromFields) continue
+    for (const fk of field.relationFromFields) {
+      map[fk] = {
+        resourceId: field.type,
+        fields: field.relationToFields ?? null,
+        sourceFields: field.relationFromFields,
+      }
     }
   }
   return map
@@ -129,6 +137,7 @@ export class PrismaResource extends BaseResource {
           index + 1,
           foreignKeyReferences[field.name]?.resourceId ?? null,
           foreignKeyReferences[field.name]?.fields ?? null,
+          foreignKeyReferences[field.name]?.sourceFields ?? null,
         ),
     )
   }
@@ -167,6 +176,48 @@ export class PrismaResource extends BaseResource {
     return this._properties.find((p) => p.path() === path) ?? null
   }
 
+  override supportsTenantIsolation(field: string): boolean {
+    return this.model.fields.some(
+      (f) =>
+        f.name === field &&
+        f.kind === 'scalar' &&
+        f.type === 'String' &&
+        f.isRequired &&
+        !f.isList &&
+        !f.isId,
+    )
+  }
+
+  override supportsRecordLifecycle(field: string, kind: 'version' | 'archive'): boolean {
+    const column = this.model.fields.find((candidate) => candidate.name === field)
+    return Boolean(
+      column?.kind === 'scalar' &&
+      !column.isId &&
+      !column.isList &&
+      (kind === 'version'
+        ? column.type === 'String'
+        : column.type === 'DateTime' && !column.isRequired),
+    )
+  }
+
+  private scopedWhere(where: Record<string, unknown>): Record<string, unknown> {
+    const owner = this.ownerPredicate()
+    const archive = this.archivePredicate()
+    if (!owner && !archive) return where
+    const scope = {
+      ...(owner ? { [owner.field]: owner.tenantId } : {}),
+      ...(archive ? { [archive.field]: archive.archived ? { not: null } : null } : {}),
+    }
+    // Preserve conflicting caller predicates. Unique operations keep the id at the top level.
+    if (
+      (owner && Object.hasOwn(where, owner.field)) ||
+      (archive && Object.hasOwn(where, archive.field))
+    ) {
+      return { AND: [where, scope] }
+    }
+    return { ...where, ...scope }
+  }
+
   /** Active client: the ambient transaction client when inside `transaction(fn)`. */
   private db(): PrismaClientLike {
     const store = txStorage.getStore()
@@ -184,7 +235,7 @@ export class PrismaResource extends BaseResource {
   }
 
   private idClause(id: string | number): Record<string, unknown> {
-    return { [this.idField.name]: this.castId(id) }
+    return this.scopedWhere({ [this.idField.name]: this.castId(id) })
   }
 
   private castId(id: string | number): unknown {
@@ -275,7 +326,7 @@ export class PrismaResource extends BaseResource {
       conditions.length === 0 ? {} : conditions.length === 1 ? conditions[0]! : { AND: conditions }
 
     const rows = (await this.delegate().findMany({
-      where,
+      where: this.scopedWhere(where),
       select: { [field]: true },
       distinct: [field],
       orderBy: { [field]: 'asc' },
@@ -287,7 +338,9 @@ export class PrismaResource extends BaseResource {
 
   override async count(filter: Filter): Promise<number> {
     try {
-      return await this.delegate().count({ where: filterToWhere(filter, this.dialect) })
+      return await this.delegate().count({
+        where: this.scopedWhere(filterToWhere(filter, this.dialect)),
+      })
     } catch (err) {
       throw this.toValidationError(err)
     }
@@ -295,9 +348,13 @@ export class PrismaResource extends BaseResource {
 
   override async find(filter: Filter, options: FindOptions): Promise<BaseRecord[]> {
     try {
+      const { orderBy, ...pagination } = findOptionsToPrisma(options)
+      const tie = options.sort?.tieBreaker
+
       const rows = (await this.delegate().findMany({
-        where: filterToWhere(filter, this.dialect),
-        ...findOptionsToPrisma(options),
+        where: this.scopedWhere(filterToWhere(filter, this.dialect)),
+        ...pagination,
+        ...(orderBy === undefined ? {} : { orderBy: tie ? [orderBy, { [tie]: 'asc' }] : orderBy }),
       })) as ParamsType[]
       return rows.map((row) => new BaseRecord(row, this))
     } catch (err) {
@@ -329,7 +386,7 @@ export class PrismaResource extends BaseResource {
       stringFields.length === 1 ? contains(stringFields[0]!) : { OR: stringFields.map(contains) }
     try {
       const rows = (await this.delegate().findMany({
-        where,
+        where: this.scopedWhere(where),
         take: limit,
       })) as ParamsType[]
       return rows.map((row) => new BaseRecord(row, this))
@@ -348,14 +405,17 @@ export class PrismaResource extends BaseResource {
   override async findMany(ids: Array<string | number>): Promise<BaseRecord[]> {
     if (ids.length === 0) return []
     const rows = (await this.delegate().findMany({
-      where: { [this.idField.name]: { in: ids.map((id) => this.castId(id)) } },
+      where: this.scopedWhere({ [this.idField.name]: { in: ids.map((id) => this.castId(id)) } }),
     })) as ParamsType[]
     return rows.map((row) => new BaseRecord(row, this))
   }
 
   override async create(params: ParamsType): Promise<ParamsType> {
     try {
-      return (await this.delegate().create({ data: this.writableData(params) })) as ParamsType
+      const input = this.tenancy ? await this.tenantWrite(params, true) : params
+      return (await this.delegate().create({
+        data: this.writableData(this.lifecycleData(input, true)),
+      })) as ParamsType
     } catch (err) {
       throw this.toValidationError(err)
     }
@@ -363,29 +423,88 @@ export class PrismaResource extends BaseResource {
 
   override async update(id: string, params: ParamsType): Promise<ParamsType> {
     try {
+      const input = this.tenancy ? await this.tenantWrite(params) : params
       return (await this.delegate().update({
         where: this.idClause(id),
-        data: this.writableData(params),
+        data: this.writableData(this.lifecycleData(input)),
       })) as ParamsType
     } catch (err) {
+      if (this.tenantContext && (err as { code?: string } | null)?.code === 'P2025') {
+        throw new RecordNotFoundError(id, this.id())
+      }
       throw this.toValidationError(err)
     }
   }
 
-  override async delete(id: string): Promise<void> {
+  override async updateIf(
+    id: string,
+    params: ParamsType,
+    expected: ParamsType,
+  ): Promise<ParamsType | null> {
     try {
-      await this.delegate().delete({ where: this.idClause(id) })
+      const input = this.tenancy ? await this.tenantWrite(params) : params
+      const data = this.writableData(this.lifecycleData(input))
+      if (Object.keys(expected).some((field) => !Object.hasOwn(data, field))) {
+        throw new ValidationError(
+          {},
+          { type: 'invalid', message: 'A proposed value cannot be saved' },
+        )
+      }
+      return (await this.delegate().update({
+        where: { ...this.idClause(id), AND: [expected] },
+        data,
+      })) as ParamsType
+    } catch (error) {
+      if ((error as { code?: string } | null)?.code === 'P2025') return null
+      throw this.toValidationError(error)
+    }
+  }
+
+  override async delete(id: string): Promise<void> {
+    this.assertMutationAllowed()
+    try {
+      if (this.archivePredicate()) {
+        await this.delegate().update({
+          where: this.idClause(id),
+          data: this.archiveData(new Date()),
+        })
+      } else {
+        await this.delegate().delete({ where: this.idClause(id) })
+      }
     } catch (err) {
+      if (
+        (this.tenantContext || this.archivePredicate()) &&
+        (err as { code?: string } | null)?.code === 'P2025'
+      ) {
+        throw new RecordNotFoundError(id, this.id())
+      }
       // Delete-restrict raises P2003 — the single most common way users meet
       // a foreign-key error, so it must surface as a 400 like the rest.
       throw this.toValidationError(err)
     }
   }
 
+  override async restore(id: string): Promise<ParamsType> {
+    this.assertMutationAllowed()
+    const archived = this.forRecycleBin()
+    try {
+      return (await archived.delegate().update({
+        where: archived.idClause(id),
+        data: this.archiveData(null),
+      })) as ParamsType
+    } catch (error) {
+      if ((error as { code?: string })?.code === 'P2025')
+        throw new RecordNotFoundError(id, this.id())
+      throw this.toValidationError(error)
+    }
+  }
+
   override async deleteMany(filter: Filter): Promise<number> {
+    this.assertMutationAllowed()
+    if (this.archivePredicate()) return super.deleteMany(filter)
     try {
       const { count } = (await this.delegate().deleteMany({
-        where: filterToWhere(filter, this.dialect),
+        where: this.scopedWhere(filterToWhere(filter, this.dialect)),
       })) as { count: number }
       return count
     } catch (err) {
@@ -413,7 +532,7 @@ export class PrismaResource extends BaseResource {
   override async aggregateRollup(query: RollupQuery): Promise<RollupRow[] | undefined> {
     const relation = this.analyticsRelation()
     if (!relation) return
-    const where = filterToWhere(new Filter(query.filters, this), this.dialect)
+    const where = this.scopedWhere(filterToWhere(new Filter(query.filters, this), this.dialect))
     const plan = rollupSql(this, relation, where, query)
     if (!plan) return
     const rows = await this.db().$queryRaw(plan.statement)
@@ -423,8 +542,12 @@ export class PrismaResource extends BaseResource {
   override async aggregateTimeSeries(
     filter: Filter,
     query: TimeSeriesQuery,
+    accessFilter?: Filter,
   ): Promise<TimeSeriesResult> {
-    const where = filterToWhere(filter, this.dialect)
+    const request = filterToWhere(filter, this.dialect)
+    const where = this.scopedWhere(
+      accessFilter ? { AND: [request, filterToWhere(accessFilter, this.dialect)] } : request,
+    )
     const series = await this.runTimeSeries(where, query)
     const previous = query.comparePrevious
       ? await this.runTimeSeries(where, previousTimeSeriesWindow(query))

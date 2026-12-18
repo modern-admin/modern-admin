@@ -96,3 +96,29 @@ describe('ResourceDecorator propertyOrder', () => {
     expect(decorator.toJSON().propertyOrder.edit).toEqual(['name'])
   })
 })
+
+test('alternate layouts only expose accessible stored fields', () => {
+  const decorator = decorate(
+    [
+      new BaseProperty({ path: 'stage', availableValues: ['todo', 'done'] }),
+      new BaseProperty({ path: 'plannedAt', type: 'datetime' }),
+      new BaseProperty({ path: 'name' }),
+      new BaseProperty({ path: 'email' }),
+    ],
+    {
+      views: {
+        kanban: { groupBy: 'stage', cardTitle: 'name', cardSubtitle: 'email' },
+        calendar: { dateProperty: 'plannedAt' },
+      },
+    },
+  )
+  expect(decorator.viewsFor(new Set(['stage']))).toEqual({
+    kanban: { groupBy: 'stage', columns: [{ value: 'todo' }, { value: 'done' }] },
+  })
+  expect(decorator.viewsFor(new Set(['stage', 'name']))?.kanban?.cardTitle).toBe('name')
+  expect(decorator.viewsFor(new Set(['stage', 'name']))?.kanban?.cardSubtitle).toBeUndefined()
+  expect(decorator.viewsFor(new Set(['plannedAt']))).toEqual({
+    calendar: { dateProperty: 'plannedAt' },
+  })
+  expect(decorator.viewsFor(new Set())).toBeUndefined()
+})

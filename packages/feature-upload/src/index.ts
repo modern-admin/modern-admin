@@ -7,6 +7,7 @@
 export { uploadFeature } from './upload-feature.js'
 export { UploadProviderRegistry } from './registry.js'
 export { PendingUploadsRegistry } from './pending-registry.js'
+export { isMediaLibraryKey } from './media-library.js'
 
 // Path-safety helpers (shared by providers + custom upload backends).
 export { isUnsafeKey, sanitizeFilename, resolveWithinDir } from './path-safety.js'
@@ -25,3 +26,9 @@ export type {
   UploadFeatureOptions,
   UploadPropertyConfig,
 } from './types.js'
+
+export {
+  SharedPendingUploads,
+  configurePendingUploads,
+  protectPendingUploadKeys,
+} from './shared-pending-uploads.js'

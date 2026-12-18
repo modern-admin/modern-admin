@@ -2,6 +2,8 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ConflictException,
+  Headers,
   Delete,
   ForbiddenException,
   Get,
@@ -15,11 +17,12 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common'
-import { ApiCookieAuth, ApiTags } from '@nestjs/swagger'
+import { ApiConflictResponse, ApiCookieAuth, ApiHeader, ApiTags } from '@nestjs/swagger'
 import {
   ForbiddenError,
   ActionNotFoundError,
   RecordNotFoundError,
+  RecordConflictError,
   ResourceNotFoundError,
   ValidationError,
   type ActionRequest,
@@ -27,7 +30,7 @@ import {
   type ModernAdmin,
 } from '@modern-admin/core'
 import { MODERN_ADMIN } from './tokens.js'
-import { AllowApiKey, ModernAdminAuthGuard } from './auth.guard.js'
+import { AllowApiKey, ModernAdminAuthGuard, TenantEndpoint } from './auth.guard.js'
 import { ModernAdminCacheInterceptor } from './cache.interceptor.js'
 import { NoHttpCache } from './no-http-cache.js'
 import { wantsRevalidation } from './revalidate.js'
@@ -49,6 +52,7 @@ interface AdminRequest {
 @ApiCookieAuth('session')
 @Controller('admin/api/resources/:resourceId')
 @UseGuards(ModernAdminAuthGuard)
+@TenantEndpoint()
 // Bound here rather than as an APP_INTERCEPTOR: the cache keys off a
 // `:resourceId` route param, so a global binding only ever added `x-cache`
 // noise to the host app's own routes — and captured any of them that happened
@@ -109,17 +113,26 @@ export class ResourceController {
 
   @AllowApiKey()
   @Patch('records/:recordId/actions/edit')
+  @ApiHeader({
+    name: 'If-Match',
+    required: false,
+    description: 'Quoted record version. Required for resources with optimistic locking.',
+  })
+  @ApiConflictResponse({ description: 'Record version is missing or stale.' })
   async edit(
     @Param('resourceId') resourceId: string,
     @Param('recordId') recordId: string,
     @Body() body: Record<string, unknown>,
     @Req() req: AdminRequest,
+    @Headers('if-match') ifMatch?: string,
   ): Promise<ActionResponse> {
+    const version = /^"([^"]*)"$/.exec(ifMatch ?? '')?.[1]
     const payload = updateBodyZ.parse(body)
     return this.run(
       {
         params: { resourceId, recordId, action: 'edit' },
         method: 'patch',
+        ...(version !== undefined ? { expectedVersion: version } : {}),
         payload,
       },
       req,
@@ -291,6 +304,7 @@ export class ResourceController {
 }
 
 const mapAdminError = (err: unknown): unknown => {
+  if (err instanceof RecordConflictError) return new ConflictException('record:versionConflict')
   if (err instanceof ForbiddenError) return new ForbiddenException(err.message)
   if (
     err instanceof ResourceNotFoundError ||

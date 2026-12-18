@@ -26,6 +26,7 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  redirect,
   RouterProvider,
 } from '@tanstack/react-router'
 import {
@@ -42,7 +43,7 @@ import {
   Spinner,
 } from '@modern-admin/ui'
 import { AlertCircle, ChevronLeft } from 'lucide-react'
-import { BasepathContext, Link, useRoute } from './router.js'
+import { BasepathContext, Link, parseLocation, useRoute } from './router.js'
 import { getRouteExtension } from './extension-registry.js'
 import { useI18n } from './i18n.js'
 import { useResource } from './hooks.js'
@@ -131,6 +132,21 @@ const auditLogRoute = createRoute({
   path: '/audit-log',
   component: function AuditLogRouteComponent() {
     return <AuditLogPage />
+  },
+})
+
+const activityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/activity',
+  beforeLoad: ({ location }) => {
+    const route = parseLocation(location.pathname, location.searchStr)
+    if (route.name === 'activity') {
+      throw redirect({
+        to: '/',
+        search: { activity: route.tab ?? 'notifications', activityJob: route.jobId },
+        replace: true,
+      })
+    }
   },
 })
 
@@ -312,6 +328,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   auditLogRoute,
   cacheRoute,
+  activityRoute,
   extensionRoute,
   resourceNewRoute,
   resourceActionRoute,

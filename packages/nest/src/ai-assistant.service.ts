@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { tenantConfigStore } from './tenant-config.js'
 import { AssistantPresenter } from './ai-presentation.js'
 import { DashboardDraftStore, reviewDashboard, type ReviewAction } from './ai-dashboard-review.js'
 import { AnalyticsScheduler } from './analytics-scheduler.js'
@@ -19,6 +20,7 @@ import type { Queue } from 'bullmq'
 import {
   type AiTask,
   assistantInputZ,
+  assistantDocumentZ,
   assistantAnswerZ,
   assistantAnswerText,
   type AssistantAnswer,
@@ -28,6 +30,7 @@ import {
   type IConfigStore,
   type ModernAdmin,
   permissionsAllow,
+  tenantStorageKey,
 } from '@modern-admin/core'
 import { MODERN_ADMIN, MODERN_ADMIN_OPTIONS } from './tokens.js'
 import type { ModernAdminModuleOptions } from './module.js'
@@ -163,6 +166,8 @@ export class AiAssistantService {
     answer?: AssistantAnswer,
   ): Promise<{ taskId: string; status: AiTask['status'] }> {
     this.assertChatAllowed(currentAdmin)
+    const tenantScope = this.tenantScope(currentAdmin)
+    const tenantId = this.admin.tenantContext(currentAdmin)?.tenantId
     const settings = await this.loadSettings()
     if (!settings.enabled) {
       throw new ForbiddenException('AI assistant is disabled')
@@ -189,6 +194,7 @@ export class AiAssistantService {
         prior.kind !== AI_ASSISTANT_CHAT_JOB ||
         prior.status !== 'succeeded' ||
         prior.userId !== userId ||
+        prior.input.tenantScope !== tenantScope ||
         prior.input.conversationId !== conversationId
       )
         throw new NotFoundException()
@@ -212,6 +218,7 @@ export class AiAssistantService {
       messages,
       ...(requestId ? { requestId } : {}),
       ...(conversationId ? { conversationId } : {}),
+      ...(tenantScope ? { tenantId, tenantScope } : {}),
       ...(locale ? { locale } : {}),
       currentAdmin: minimizeCurrentAdmin(currentAdmin),
       ...(clientContext ? { clientContext } : {}),
@@ -220,7 +227,14 @@ export class AiAssistantService {
     // replays after the chat has fallen out of the recent-history window.
     const idempotencyKey = requestId
       ? createHash('sha256')
-          .update(JSON.stringify([AI_ASSISTANT_CHAT_JOB, userId, requestId]))
+          .update(
+            JSON.stringify([
+              AI_ASSISTANT_CHAT_JOB,
+              userId,
+              requestId,
+              ...(tenantScope ? [tenantScope] : []),
+            ]),
+          )
           .digest('hex')
       : undefined
     const dispatchId = uuidv7()
@@ -262,13 +276,19 @@ export class AiAssistantService {
     if (!userId && !this.canManage(currentAdmin)) {
       throw new ForbiddenException('You are not allowed to inspect AI assistant history')
     }
-    const tasks = await this.requireTaskStore().list({
-      kind: 'assistant-chat',
-      ...(userId ? { userId } : {}),
-      limit: 100,
-    })
+    const tenantScope = this.tenantScope(currentAdmin)
+    const store = this.requireTaskStore()
+    const filter = { kind: AI_ASSISTANT_CHAT_JOB, ...(userId ? { userId } : {}) }
+    const tasks = tenantScope
+      ? store.listByInput
+        ? await store.listByInput({ tenantScope }, { ...filter, limit: 100 })
+        : (await store.list(filter))
+            .filter((task) => task.input.tenantScope === tenantScope)
+            .slice(0, 100)
+      : await store.list({ ...filter, limit: 100 })
     const grouped = new Map<string, AiTask[]>()
     for (const task of tasks) {
+      if (task.input.tenantScope !== tenantScope) continue
       const conversationId =
         typeof task.input?.conversationId === 'string' ? task.input.conversationId : task.id
       const turns = grouped.get(conversationId) ?? []
@@ -289,14 +309,7 @@ export class AiAssistantService {
             if (turn.status !== 'succeeded' || !turn.output?.[key] || !Array.isArray(prior))
               return []
             const index = prior.length
-            if (
-              turn !== task &&
-              (!Array.isArray(messages) ||
-                messages[index]?.role !== 'assistant' ||
-                messages[index]?.content !== turn.output.text ||
-                !valuesEqual(messages.slice(0, index), prior))
-            )
-              return []
+            if (turn !== task && !isAssistantTurnInTranscript(turn, messages)) return []
             return [{ taskId: turn.id, index }]
           })
           return matches.length ? matches : undefined
@@ -318,14 +331,25 @@ export class AiAssistantService {
   async getTask(taskId: string, currentAdmin?: CurrentAdmin): Promise<AiTask> {
     this.assertChatAllowed(currentAdmin)
     const task = await this.requireTaskStore().get(taskId)
-    if (!task || task.kind !== AI_ASSISTANT_CHAT_JOB) throw new NotFoundException()
+    if (
+      !task ||
+      task.kind !== AI_ASSISTANT_CHAT_JOB ||
+      task.input.tenantScope !== this.tenantScope(currentAdmin)
+    )
+      throw new NotFoundException()
     const owner = !!task.userId && task.userId === String(currentAdmin?.id ?? '')
     if (!owner && !this.canManage(currentAdmin)) throw new ForbiddenException()
     const output = task.output && publicOutput(task.output)
     // Keep saved query results scoped to the admin who ran the query.
     if (!owner && output) delete output.presentation
     const { idempotencyKey: _key, ...visible } = task
-    const { dispatchId: _dispatch, currentAdmin: _principal, ...input } = task.input
+    const {
+      dispatchId: _dispatch,
+      currentAdmin: _principal,
+      tenantScope: _scope,
+      tenantId: _tenant,
+      ...input
+    } = task.input
     return { ...visible, input, ...(output ? { output } : {}) }
   }
 
@@ -368,7 +392,7 @@ export class AiAssistantService {
   async failStalledChatJob(data: AiAssistantChatJobData, terminal = false): Promise<boolean> {
     const store = this.requireTaskStore()
     const task = await store.get(data.taskId)
-    if (task?.kind !== AI_ASSISTANT_CHAT_JOB) return false
+    if (task?.kind !== AI_ASSISTANT_CHAT_JOB || !this.matchesChatDelivery(task, data)) return false
     if (task.status !== 'running' && !(terminal && task.status === 'pending')) return false
     const error = translate(
       data.locale,
@@ -391,8 +415,7 @@ export class AiAssistantService {
     const store = this.requireTaskStore()
     const task = await store.get(data.taskId)
     if (!task || task.kind !== AI_ASSISTANT_CHAT_JOB) throw new NotFoundException()
-    if (task.userId && task.userId !== String(data.currentAdmin?.id ?? ''))
-      throw new ForbiddenException()
+    if (!this.matchesChatDelivery(task, data)) throw new ForbiddenException()
     if (task.status === 'succeeded' && task.output) return publicOutput(task.output)
     const claimed = await store.claim(data.taskId)
     if (!claimed) throw new ConflictException()
@@ -409,10 +432,22 @@ export class AiAssistantService {
         job.currentAdmin = (await resolve(claimed.userId)) ?? undefined
       }
       if (claimed.userId && job.currentAdmin?.id !== claimed.userId) throw new ForbiddenException()
+      if (this.admin.options.tenancy) {
+        if (!claimed.input.messages || !job.tenantId || !job.tenantScope)
+          throw new ForbiddenException()
+        job.currentAdmin = await this.admin.resolveTenantPrincipal(
+          job.currentAdmin,
+          job.tenantId,
+          true,
+        )
+      }
+      if (job.tenantScope !== this.tenantScope(job.currentAdmin)) throw new ForbiddenException()
       this.assertChatAllowed(job.currentAdmin)
       if (job.currentAdmin?.apiKey != null) throw new ForbiddenException()
       const draftStore = this.options.configStore
-        ? new DashboardDraftStore(this.options.configStore)
+        ? new DashboardDraftStore(
+            tenantConfigStore(this.options.configStore, this.admin, job.currentAdmin),
+          )
         : undefined
       const output = await this.generateReply(job, draftStore)
       const dashboardDraft = draftStore?.draft()
@@ -478,7 +513,9 @@ export class AiAssistantService {
     // to use it depends on the role-permission matrix — checked here so
     // a less-privileged role chatting with the AI cannot bypass per-
     // resource gates by going straight to SQL.
-    const rawQueryForRequest = await this.resolveRawQueryForRequest(data.currentAdmin, debug)
+    const rawQueryForRequest = data.tenantScope
+      ? undefined
+      : await this.resolveRawQueryForRequest(data.currentAdmin, debug)
 
     // The SPA config already resolves roles, property access and dynamic
     // record actions. Search is intentionally hidden there, so check it separately.
@@ -495,7 +532,52 @@ export class AiAssistantService {
         }
       }),
     )
-    const presenter = new AssistantPresenter()
+    const userId = data.currentAdmin?.id
+    const conversationId = data.conversationId
+    const presenter = new AssistantPresenter(
+      userId && conversationId
+        ? async (taskId) => {
+            const filter = { kind: AI_ASSISTANT_CHAT_JOB, status: 'succeeded' as const, userId }
+            const tasks = taskId
+              ? [await taskStore.get(taskId)]
+              : taskStore.listByInput
+                ? await taskStore.listByInput(
+                    {
+                      conversationId,
+                      ...(data.tenantScope ? { tenantScope: data.tenantScope } : {}),
+                    },
+                    filter,
+                  )
+                : await taskStore.list(filter)
+            let match:
+              | { taskId: string; document: import('@modern-admin/core').AssistantDocument }
+              | undefined
+            let latestIndex = -1
+            for (const task of tasks) {
+              if (
+                !task ||
+                task.kind !== AI_ASSISTANT_CHAT_JOB ||
+                task.status !== 'succeeded' ||
+                task.userId !== userId ||
+                task.input.tenantScope !== data.tenantScope ||
+                task.input.conversationId !== conversationId ||
+                !isAssistantTurnInTranscript(task, data.messages)
+              )
+                continue
+              const index = (task.input.messages as unknown[]).length
+              if (index <= latestIndex) continue
+              const block = publicOutput(task.output ?? {}).presentation?.blocks.find(
+                (block) => block.kind === 'document',
+              )
+              const parsed = assistantDocumentZ.safeParse(block?.document)
+              if (!parsed.success) continue
+              match = { taskId: task.id, document: parsed.data }
+              latestIndex = index
+            }
+            return match
+          }
+        : undefined,
+    )
     const built = buildAiAssistantTools({
       presenter,
       admin: this.admin,
@@ -511,8 +593,10 @@ export class AiAssistantService {
       // read tool is always available when a dashboardStore is wired. Mirrors
       // the DashboardController PUT gate so the assistant can't overwrite the
       // shared global dashboard for a viewer who couldn't do it via REST.
-      dashboardWritable: this.canManageDashboard(data.currentAdmin),
-      mediaGenerationAvailable: this.canDraftMedia(data.currentAdmin),
+      dashboardWritable:
+        Boolean(this.options.configStore?.compareAndSet) &&
+        this.canManageDashboard(data.currentAdmin),
+      mediaGenerationAvailable: !data.tenantScope && this.canDraftMedia(data.currentAdmin),
       uiActions,
     })
 
@@ -630,6 +714,32 @@ export class AiAssistantService {
     })
   }
 
+  private tenantScope(principal?: CurrentAdmin): string | undefined {
+    if (!this.admin.options.tenancy) return undefined
+    const tenant = this.admin.tenantContext(principal)
+    if (!tenant) throw new ForbiddenException()
+    return this.assistantScope(tenant.tenantId)
+  }
+
+  private assistantScope(tenantId: string): string {
+    return tenantStorageKey(
+      { tenantId },
+      'assistant',
+      this.admin.options.tenancy?.namespace ?? this.admin.rootPath,
+    )
+  }
+
+  private matchesChatDelivery(task: AiTask, data: AiAssistantChatJobData): boolean {
+    if (task.userId && task.userId !== String(data.currentAdmin?.id ?? '')) return false
+    if (task.input.tenantScope !== data.tenantScope) return false
+    if (!this.admin.options.tenancy) return data.tenantScope === undefined
+    return (
+      !!data.tenantId &&
+      task.input.tenantId === data.tenantId &&
+      data.tenantScope === this.assistantScope(data.tenantId)
+    )
+  }
+
   private requireTaskStore() {
     const store = this.options.aiTaskStore
     if (!store) throw new ServiceUnavailableException('AI assistant task store is not configured')
@@ -707,6 +817,7 @@ export class AiAssistantService {
       'Use describe_resource to check field names, sort options and filter values before querying unfamiliar resources.',
       'Check totals and truncation before describing a result as complete. Use pagination when needed. If a tool fails, explain the limitation without inventing results.',
       'Use present_ui for visual answers. Use the user’s language. Offer choice for a few alternatives or a form for missing parameters, then wait for the user to submit. A form only replies in chat. Never ask for secrets, passwords, tokens or payment details. Do not mix cards with navigation or media drafts.',
+      'For a styled HTML report call create_report. For a slide deck call create_presentation. Choose a theme and organize pages, sections and columns for the request. Query authorized data first and bind exact columns and source IDs to numeric blocks. For revisions call get_document and update_document. Preserve unrelated content by reusing saved block IDs, and query fresh data if the requested values change. Use the user’s language. Announce the attachment only after the tool confirms it.',
       'When asked for a Markdown file, .md report or downloadable notes, call write_markdown. Write the document in the user’s language. For analytics, query authorized data first, state the period, filters and any limitations, and use the optional table with sourceId and columns to append exact results. Only announce an attachment after success. Reply briefly without repeating the file or inventing a download link.',
       'Use summary for key findings, steps for a plan and notice for caveats. For analytics run query_series for time trends or category totals, query_resource for records, or execute_sql when available. Then call present_ui with the returned sourceId and columns. For example {blocks:[{kind:"chart",title:"Orders",style:"line",sourceId:"<sourceId>",x:"date",y:["value"]}]}. A metric with no column shows a list total. Never invent numbers, and label partial results. A chart in chat does not change the dashboard.',
       'When data is insufficient, ask for the missing filter, record id, or resource explicitly.',
@@ -851,6 +962,7 @@ export class AiAssistantService {
   }
 
   private canManage(currentAdmin?: CurrentAdmin): boolean {
+    if (this.admin.options.tenancy) return false
     const allowed = this.options.aiAssistant?.manageRoles ?? ['admin']
     const role = currentAdmin?.role
     return typeof role === 'string' ? allowed.includes(role) : false
@@ -863,6 +975,7 @@ export class AiAssistantService {
    * writes stay in lockstep. Defaults to `['admin']`.
    */
   private canManageDashboard(currentAdmin?: CurrentAdmin): boolean {
+    if (this.admin.options.tenancy) return false
     const allowed = this.options.dashboardRoles ?? ['admin']
     const role = currentAdmin?.role
     return typeof role === 'string' ? allowed.includes(role) : false
@@ -922,6 +1035,17 @@ const dedupeUiActions = (actions: AiUiAction[]): AiUiAction[] => {
     result.push(action)
   }
   return result
+}
+
+function isAssistantTurnInTranscript(turn: AiTask, transcript: unknown): boolean {
+  const prior = turn.input.messages
+  if (!Array.isArray(prior) || !Array.isArray(transcript)) return false
+  const reply = transcript[prior.length]
+  return (
+    reply?.role === 'assistant' &&
+    reply.content === turn.output?.text &&
+    valuesEqual(transcript.slice(0, prior.length), prior)
+  )
 }
 
 const titleFromTask = (task: AiTask): string => {

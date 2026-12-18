@@ -23,6 +23,7 @@ const sessionPrincipal: CurrentAdmin = { id: 'u1', role: 'admin' }
 
 const guardFor = (principal: CurrentAdmin | null) =>
   new ModernAdminAuthGuard({
+    options: {},
     auth: { getCurrentUser: async () => principal },
   } as unknown as ModernAdmin)
 

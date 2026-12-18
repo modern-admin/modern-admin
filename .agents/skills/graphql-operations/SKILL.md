@@ -11,7 +11,7 @@ license: MIT
 compatibility: Any GraphQL client (Apollo Client, urql, Relay, etc.)
 metadata:
   author: apollographql
-  version: "1.0.0"
+  version: '1.0.0'
 allowed-tools: Bash(npm:*) Bash(npx:*) Read Write Edit Glob Grep
 ---
 
@@ -213,10 +213,10 @@ export const USER_AVATAR_FRAGMENT = gql`
     name
     avatarUrl
   }
-`;
+`
 
 function UserAvatar({ user }) {
-  return <img src={user.avatarUrl} alt={user.name} />;
+  return <img src={user.avatarUrl} alt={user.name} />
 }
 ```
 

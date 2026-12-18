@@ -3,6 +3,14 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
 import { frameworkVersionVariables, scaffold, validateProjectName } from './scaffold.js'
 import { generate, type Orm } from './generate.js'
+import {
+  doctor,
+  generateCode,
+  parseProjectOptions,
+  projectMessage,
+  upgrade,
+  type GeneratorKind,
+} from './project-tools.js'
 import { setupUi } from './setup-ui.js'
 
 interface ScaffoldArgs {
@@ -43,6 +51,9 @@ const usage = (): string => `Modern Admin CLI
 Commands:
   bun create @modern-admin <name> [--target ./dir]   Scaffold a new admin service.
   modern-admin generate [options]                    Add system tables to an existing project.
+  modern-admin doctor [--cwd dir] [--config module.ts] [--role name] [--json]
+  modern-admin generate resource|feature|action <name> [--cwd dir] [--dry-run]
+  modern-admin upgrade [--cwd dir] [--write]
   modern-admin setup-ui [options]                    Create and connect a custom admin UI.
 
 generate options:
@@ -227,6 +238,45 @@ const runSetupUi = async (args: SetupUiArgs): Promise<number> => {
 }
 
 const main = async (argv: string[]): Promise<number> => {
+  const [command, kind, name, ...rest] = argv
+  if (
+    command === 'doctor' ||
+    command === 'upgrade' ||
+    (command === 'generate' && ['resource', 'feature', 'action'].includes(kind ?? ''))
+  ) {
+    if (argv.includes('--help') || argv.includes('-h')) {
+      console.log(usage())
+      return 0
+    }
+    try {
+      if (command === 'doctor') {
+        const options = parseProjectOptions(argv.slice(1))
+        const findings = await doctor(options)
+        if (options.json) console.log(JSON.stringify(findings, null, 2))
+        else
+          for (const result of findings)
+            console.log(`[${result.level}] ${result.check} — ${result.message}`)
+        return findings.some((result) => result.level === 'error') ? 1 : 0
+      }
+      if (command === 'upgrade') {
+        const options = parseProjectOptions(argv.slice(1))
+        const updates = await upgrade(options)
+        for (const { name, from, to } of updates) console.log(`${name} ${from} → ${to}`)
+        if (!updates.length) console.log(projectMessage('noUpdates'))
+        else if (!options.write || options.dryRun) console.log(projectMessage('applyPlan'))
+        else console.log(projectMessage('migrationReminder'))
+        return 0
+      }
+      if (!name) throw new Error(projectMessage('nameRequired'))
+      const options = parseProjectOptions(rest)
+      const target = await generateCode(kind as GeneratorKind, name, options)
+      console.log(projectMessage(options.dryRun ? 'wouldCreate' : 'created', { target }))
+      return 0
+    } catch (error) {
+      console.error((error as Error).message)
+      return 1
+    }
+  }
   let parsed: Args
   try {
     parsed = parse(argv)

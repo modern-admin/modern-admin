@@ -9,6 +9,14 @@
     }
   },
   "resources": {
+    "demoLifecycle": {
+      "label": "Жизненный цикл записей",
+      "properties": {
+        "title": { "label": "Название" },
+        "notes": { "label": "Заметки" },
+        "attachment": { "label": "Вложение" }
+      }
+    },
     "demoProbes": {
       "label": "Демо-проверки",
       "properties": {

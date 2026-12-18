@@ -29,6 +29,7 @@ export class PrismaProperty extends BaseProperty {
     position = 1,
     referenceOverride: string | null = null,
     referenceFields: readonly string[] | null = null,
+    referenceSourceFields: readonly string[] | null = null,
   ) {
     const enumDef = field.kind === 'enum' ? enums.find((e) => e.name === field.type) : undefined
     const reference = field.kind === 'object' ? field.type : referenceOverride
@@ -52,6 +53,7 @@ export class PrismaProperty extends BaseProperty {
       position,
       reference,
       referenceFields,
+      referenceSourceFields,
       availableValues: enumDef ? enumDef.values.map((v) => v.name) : null,
     })
     this.field = field

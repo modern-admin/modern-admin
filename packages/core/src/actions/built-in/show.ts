@@ -1,6 +1,6 @@
 import { RecordNotFoundError } from '../../errors'
 import { recordTag, recordsTag } from '../cache-runtime.js'
-import { recordCacheKey } from '../cache-keys.js'
+import { actionCacheKey, recordCacheKey } from '../cache-keys.js'
 import { resolveResourceCacheConfig } from '../../decorators/cache-config.js'
 import type { Action, ActionContext, ActionRequest, RecordActionResponse } from '../action.js'
 
@@ -12,11 +12,12 @@ const handler = async (
   const id = request.params.recordId
   if (!id) throw new Error('show action requires recordId')
 
-  const cacheKey = recordCacheKey(resource.id(), id)
+  const resourceId = context.tenant ? resource.decorate().id : resource.id()
+  const cacheKey = recordCacheKey(resourceId, id)
   const cfg = resolveResourceCacheConfig(resource.decorate().options, 'show')
 
   return cacheRuntime.read<RecordActionResponse>(
-    cacheKey,
+    actionCacheKey(context, cacheKey),
     {
       enabled: cfg.enabled,
       ttl: cfg.ttl,
@@ -29,9 +30,9 @@ const handler = async (
       // cross-resource invalidation: when a referenced/related resource
       // changes, the affected parent record ids are unknown, so all
       // record entries of the resource drop together.
-      tags: [recordTag(resource.id(), id), recordsTag(resource.id())],
+      tags: admin.actionCacheTags(context, [recordTag(resourceId, id), recordsTag(resourceId)]),
       refresh: request.refresh === true,
-      onChanged: () => admin.invalidateResourceCaches(resource.id()),
+      onChanged: () => admin.invalidateResourceCaches(resourceId, [], undefined, context.tenant),
     },
     async () => {
       const record = await resource.findOne(id)

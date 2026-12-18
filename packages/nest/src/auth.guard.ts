@@ -9,7 +9,12 @@ import {
   UnauthorizedException,
 } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
-import { type ModernAdmin } from '@modern-admin/core'
+import {
+  ForbiddenError,
+  requestedTenant,
+  type CurrentAdmin,
+  type ModernAdmin,
+} from '@modern-admin/core'
 import { MODERN_ADMIN, MODERN_ADMIN_OPTIONS } from './tokens.js'
 import type { ModernAdminModuleOptions } from './module.js'
 import { requestLocale, translateServerMessage } from './server-i18n.js'
@@ -21,6 +26,12 @@ interface AdminRequest {
 }
 
 const ALLOW_API_KEY = Symbol.for('@modern-admin/nest:AllowApiKey')
+const TENANT_ENDPOINT = Symbol.for('@modern-admin/nest:TenantEndpoint')
+
+/** Opt in after every store and resource used by the endpoint is tenant-aware. */
+export const TenantEndpoint = (
+  mode: 'scoped' | 'discovery' = 'scoped',
+): ClassDecorator & MethodDecorator => SetMetadata(TENANT_ENDPOINT, mode)
 
 /**
  * Opts a controller (or a single handler) guarded by
@@ -72,7 +83,19 @@ export class ModernAdminAuthGuard implements CanActivate {
         ),
       })
     }
-    req.currentAdmin = currentAdmin
+    if (this.admin.options.tenancy) {
+      const mode = reflector.getAllAndOverride<'scoped' | 'discovery'>(TENANT_ENDPOINT, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+      if (!mode) throw new ForbiddenException()
+      req.currentAdmin =
+        mode === 'discovery' && currentAdmin.apiKey == null
+          ? currentAdmin
+          : await resolveTenant(this.admin, currentAdmin, req.headers)
+    } else {
+      req.currentAdmin = currentAdmin
+    }
     return true
   }
 }
@@ -82,6 +105,19 @@ const allowsApiKey = (context: ExecutionContext): boolean =>
     context.getHandler(),
     context.getClass(),
   ]) === true
+
+async function resolveTenant(
+  admin: ModernAdmin,
+  identity: CurrentAdmin,
+  headers: AdminRequest['headers'],
+): Promise<CurrentAdmin | undefined> {
+  try {
+    return await admin.resolveTenantPrincipal(identity, requestedTenant(headers))
+  } catch (error) {
+    if (error instanceof ForbiddenError) throw new ForbiddenException()
+    throw error
+  }
+}
 
 /**
  * Guard for `/admin/api/config`, the one endpoint that may legitimately be
@@ -111,14 +147,16 @@ export class ModernAdminConfigGuard implements CanActivate {
     const req = context.switchToHttp().getRequest<AdminRequest>()
     const currentAdmin = await this.resolve(req)
     if (currentAdmin) {
-      req.currentAdmin = currentAdmin
+      req.currentAdmin = this.admin.options.tenancy
+        ? await resolveTenant(this.admin, currentAdmin, req.headers)
+        : currentAdmin
       return true
     }
-    if (this.options?.publicConfig) return true
+    if (this.options?.publicConfig && !this.admin.options.tenancy) return true
     throw new UnauthorizedException()
   }
 
-  private async resolve(req: AdminRequest): Promise<unknown> {
+  private async resolve(req: AdminRequest): Promise<CurrentAdmin | null> {
     try {
       return await this.admin.auth.getCurrentUser(req)
     } catch {

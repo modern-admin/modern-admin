@@ -1,30 +1,36 @@
 # Dashboard rollups
 
-Rollups store completed UTC hours and days. A weekly chart over 90 days ending
-now can reuse 89 daily summaries and today's completed hours. The source query
-then starts at the beginning of the current hour. The first request for a
-missing interval still needs the source data. Index the source date column,
-or use an index such as `(tenantId, createdAt)` for tenant-scoped ranges.
+Rollups store completed UTC hours and days. A weekly chart over 90 days can
+reuse daily summaries and, when hourly rollups are enabled, summaries for
+completed hours in the last partial day. It reads source rows for open or
+unaligned intervals and builds missing summaries on demand. Index the source
+date column, or use an index such as `(tenantId, createdAt)` for tenant-scoped
+ranges.
+
+Rollups cover count, sum, average, minimum, and maximum at hourly and coarser
+resolutions, including totals. Minute charts and percentiles read from the
+source. To see the difference locally, open **Checks by day** or **Mean latency**
+on the demo dashboard and hover over the chart's refresh button.
 
 ## Enable a resource
 
 ```ts
-@AdminResource({
-  source: () => adminSource('generations'),
+const options = {
   analytics: { rollups: true },
-})
-export class GenerationsController extends AdminController {}
+} satisfies ResourceOptions
 ```
 
-With this option, Nest loads the shared dashboard from `configStore` and
-precomputes compatible saved charts on startup and after a save. Identical
-definitions can serve multiple time ranges, chart types, and groupings.
-Unfiltered counts, including counts by a boolean or enum, can also populate
-summaries on first use. With a custom dashboard store call
-`admin.analytics.setCharts(charts)` and `await admin.analytics.refresh()` after
-loading or saving the definitions.
+Use these options on a registered resource or pass them to its
+`@AdminResource` decorator. In a single-organization deployment, Nest loads
+the shared dashboard from `configStore` and precomputes compatible saved
+charts on startup and after a save. Compatible definitions can serve multiple
+time ranges, chart types, and groupings. In auto mode, unfiltered counts,
+including counts by a boolean or enum, can populate summaries on first use.
+With a custom single-organization dashboard store, call
+`admin.analytics.setCharts(charts)` and `await admin.analytics.refresh()`
+after loading or saving the definitions.
 
-### Persistence
+## Persistence
 
 1. Add `MaAnalyticsState` and `MaAnalyticsRollup` from the
    [Prisma system schema](../packages/system-prisma/prisma/modern-admin.prisma)
@@ -82,8 +88,9 @@ const analytics = {
 } satisfies NonNullable<ResourceOptions['analytics']>
 ```
 
-- The defaults above apply when options are omitted. Use `['day']` to read
-  the current day directly. Use `['hour']` to keep hourly summaries only.
+- The example adds a `precompute` plan and uses the defaults for the remaining
+  settings. Use `['day']` to read the current day directly or `['hour']` to
+  keep hourly summaries only.
   Hourly charts require hourly summaries. UTC chart boundaries match the
   time-series API. The IANA `timezone` determines when daily maintenance
   is due.
@@ -102,11 +109,14 @@ const analytics = {
 
 ## Freshness and external writes
 
-Built-in mutations invalidate affected intervals for all scopes using old and
-new record dates. Unknown changes invalidate the resource. Custom actions
-declare `invalidates: true` or the IDs of affected resources. A transaction
-checks the resource version before publishing so an invalidation can discard
-an in-flight result.
+Built-in mutations invalidate affected intervals for all scopes when complete
+record snapshots are available. With incomplete snapshots, they invalidate
+the resource. Custom submissions invalidate their own resource by default.
+Set `invalidates: false` for a read-only submission or pass an array of
+resource IDs for writes that affect other resources. Include the action's
+own resource in that array if it changes too. The rollup store checks the
+resource version before publishing so an invalidation can discard an
+in-flight result.
 
 Send changes from external writers after the source transaction commits.
 A change-data-capture consumer can await `notifyChange` before acknowledging
@@ -132,11 +142,11 @@ invalidates recent completed days and removes entries outside retention or
 older than the reconciliation age. Without change notifications, historical
 edits can remain invisible until maintenance. Redis is optional.
 
-## Tenant isolation
+## Row scoping and organizations
 
-The API checks resource and property access on every request. If your app
-restricts rows, define a trusted server-side scope. A list action hook alone
-does not constrain the analytics endpoint.
+The API checks resource and property access on every request. Use a trusted
+server-side analytics scope for row policies implemented by the host. A
+list action hook alone does not constrain the analytics endpoint.
 
 ```ts
 const analytics = {
@@ -153,7 +163,16 @@ const analytics = {
 
 Use stored scalar columns and nonempty membership lists. Both the scope key
 and the predicates participate in the cache identity. The predicates apply
-to the source aggregation even on a cache miss or direct query. For scheduled
-work provide `analyticsPrincipals(resourceId)` in the module options to return
-authorized principals. Otherwise scoped resources warm on demand. Pass an
-authorized principal as the third argument of `rebuild` for a scoped resource.
+to the source aggregation even on a cache miss or direct query.
+
+- With a custom analytics scope in a single-organization deployment, return
+  authorized principals from `analyticsPrincipals(resourceId)` to precompute
+  their rollups. Without the callback, rollups warm on demand.
+- With built-in tenancy, the adapter scopes source rows to the verified
+  organization. Nest loads chart definitions from that organization's
+  dashboard. Supply `analyticsTenantPrincipals(resourceId)` for scheduled
+  precomputation. It returns `{ principal, tenantId }` entries that are
+  re-authorized before use.
+
+Pass an authorized principal as the third argument of `rebuild` for either
+kind of scoped resource.

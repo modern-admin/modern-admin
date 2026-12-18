@@ -9,7 +9,7 @@ import {
   type WebhookInput,
   type WebhookRow,
 } from '@modern-admin/core'
-import { desc, eq } from 'drizzle-orm'
+import { and, desc, eq, isNull } from 'drizzle-orm'
 import type { DrizzleLike, SystemTables } from '../types.js'
 
 export class DrizzleWebhookStore implements IWebhookStore {
@@ -17,12 +17,28 @@ export class DrizzleWebhookStore implements IWebhookStore {
     private readonly db: DrizzleLike,
     private readonly hookTable: SystemTables['maWebhook'],
     private readonly deliveryTable: SystemTables['maWebhookDelivery'],
+    private readonly tenantId: string | null | undefined = 'tenantId' in hookTable
+      ? null
+      : undefined,
   ) {}
+
+  forTenant(tenantId: string): IWebhookStore {
+    if (this.tenantId === undefined) throw new Error('Tenant webhooks require maWebhook.tenantId')
+    return new DrizzleWebhookStore(this.db, this.hookTable, this.deliveryTable, tenantId)
+  }
+
+  private tenantCondition() {
+    if (!('tenantId' in this.hookTable) || this.tenantId === undefined) return undefined
+    return this.tenantId === null
+      ? isNull(this.hookTable.tenantId)
+      : eq(this.hookTable.tenantId, this.tenantId)
+  }
 
   async list(): Promise<Webhook[]> {
     const rows = (await this.db
       .select()
       .from(this.hookTable)
+      .where(this.tenantCondition())
       .orderBy(desc(this.hookTable.createdAt))) as WebhookRow[]
     return rows.map(rowToWebhook)
   }
@@ -31,7 +47,7 @@ export class DrizzleWebhookStore implements IWebhookStore {
     const rows = (await this.db
       .select()
       .from(this.hookTable)
-      .where(eq(this.hookTable.id, id))
+      .where(and(eq(this.hookTable.id, id), this.tenantCondition()))
       .limit(1)) as WebhookRow[]
     return rows[0] ? rowToWebhook(rows[0]) : null
   }
@@ -41,6 +57,7 @@ export class DrizzleWebhookStore implements IWebhookStore {
       .insert(this.hookTable)
       .values({
         id: uuidv7(),
+        ...(this.tenantId !== undefined ? { tenantId: this.tenantId } : {}),
         name: input.name,
         url: input.url,
         events: input.events,
@@ -69,19 +86,23 @@ export class DrizzleWebhookStore implements IWebhookStore {
     const rows = (await this.db
       .update(this.hookTable)
       .set(data)
-      .where(eq(this.hookTable.id, id))
+      .where(and(eq(this.hookTable.id, id), this.tenantCondition()))
       .returning()) as WebhookRow[]
     if (!rows[0]) throw new Error(`Webhook not found: ${id}`)
     return rowToWebhook(rows[0])
   }
 
   async delete(id: string): Promise<void> {
-    await this.db.delete(this.hookTable).where(eq(this.hookTable.id, id))
+    await this.db
+      .delete(this.hookTable)
+      .where(and(eq(this.hookTable.id, id), this.tenantCondition()))
   }
 
   async recordDelivery(
     delivery: Omit<WebhookDelivery, 'id' | 'createdAt'>,
   ): Promise<WebhookDelivery> {
+    if (this.tenantId !== undefined && !(await this.get(delivery.webhookId)))
+      throw new Error('Webhook not found')
     const rows = (await this.db
       .insert(this.deliveryTable)
       .values({
@@ -101,6 +122,7 @@ export class DrizzleWebhookStore implements IWebhookStore {
   }
 
   async listDeliveries(webhookId: string, limit = 50): Promise<WebhookDelivery[]> {
+    if (this.tenantId !== undefined && !(await this.get(webhookId))) return []
     const rows = (await this.db
       .select()
       .from(this.deliveryTable)

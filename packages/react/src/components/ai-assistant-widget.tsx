@@ -64,6 +64,9 @@ interface QueuedItem {
 const randomId = (): string => uuidv7()
 
 const MAX_QUEUE = 5
+const DEFAULT_PANEL_WIDTH = 576
+const MIN_PANEL_WIDTH = 400
+const PANEL_EDGE_GAP = 48
 
 const messagesFromTask = (
   task: AiAssistantTask,
@@ -109,7 +112,20 @@ export function AiAssistantWidget(): React.ReactElement | null {
   const basepath = useBasepath()
   const { locale, t } = useI18n()
   const [open, setOpen] = React.useState(false)
+  const [panelWidth, setPanelWidth] = React.useState(DEFAULT_PANEL_WIDTH)
+  const [viewportWidth, setViewportWidth] = React.useState(0)
+  const panel = React.useRef<HTMLDivElement>(null)
+  const panelId = React.useId()
+  const resizeDrag = React.useRef<{ pointerId: number; x: number; width: number } | null>(null)
+  React.useEffect(() => {
+    if (!open) return
+    const measure = () => setViewportWidth(window.innerWidth)
+    measure()
+    window.addEventListener('resize', measure)
+    return () => window.removeEventListener('resize', measure)
+  }, [open])
   const [input, setInput] = React.useState('')
+  const composer = React.useRef<HTMLTextAreaElement>(null)
   const [messages, setMessages] = React.useState<ChatItem[]>([])
   const [conversationId, setConversationId] = React.useState(() => randomId())
   const [activeTaskId, setActiveTaskId] = React.useState<string | null>(null)
@@ -381,6 +397,11 @@ export function AiAssistantWidget(): React.ReactElement | null {
     isProcessing || task.data?.status === 'running' || task.data?.status === 'pending'
   const progress = typeof task.data?.progress === 'number' ? task.data.progress : null
   const sendDisabled = input.trim().length === 0 || (isProcessing && queueFull)
+  const maxPanelWidth = Math.max(MIN_PANEL_WIDTH, viewportWidth - PANEL_EDGE_GAP)
+  const shownPanelWidth = Math.min(panelWidth, maxPanelWidth)
+  const resizePanel = (width: number) => {
+    setPanelWidth(Math.min(maxPanelWidth, Math.max(MIN_PANEL_WIDTH, Math.round(width))))
+  }
 
   return (
     <>
@@ -402,7 +423,17 @@ export function AiAssistantWidget(): React.ReactElement | null {
         </Button>
       </div>
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent hideCloseButton className="flex w-full flex-col gap-0 sm:max-w-xl">
+        <SheetContent
+          id={panelId}
+          ref={panel}
+          hideCloseButton
+          className="flex w-full flex-col gap-0 sm:max-w-(--assistant-panel-width)"
+          style={
+            {
+              '--assistant-panel-width': `min(${panelWidth}px, calc(100% - ${PANEL_EDGE_GAP}px))`,
+            } as React.CSSProperties
+          }
+        >
           <SheetHeader className="border-b border-border pb-4">
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
@@ -552,6 +583,10 @@ export function AiAssistantWidget(): React.ReactElement | null {
                                 message === messages.at(-1) && !isProcessing && !queue.length
                               }
                               onReply={sendChat}
+                              onEditDocument={(message) => {
+                                setInput((value) => message + (value ? value.trimStart() : ''))
+                                composer.current?.focus()
+                              }}
                             />
                           </React.Suspense>
                         )}
@@ -652,6 +687,7 @@ export function AiAssistantWidget(): React.ReactElement | null {
                 >
                   <div className="flex items-center gap-1">
                     <Textarea
+                      ref={composer}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
                       onKeyDown={(e) => {
@@ -685,6 +721,48 @@ export function AiAssistantWidget(): React.ReactElement | null {
               </div>
             </>
           )}
+          <div
+            role="separator"
+            aria-label={t('aiAssistant:resize')}
+            aria-orientation="vertical"
+            aria-controls={panelId}
+            aria-valuemin={MIN_PANEL_WIDTH}
+            aria-valuemax={maxPanelWidth}
+            aria-valuenow={shownPanelWidth}
+            tabIndex={0}
+            className="group absolute inset-y-0 left-0 hidden w-3 cursor-col-resize touch-none select-none items-center justify-center outline-none sm:flex"
+            onPointerDown={(event) => {
+              if (!event.isPrimary || event.button !== 0 || !panel.current) return
+              event.preventDefault()
+              event.currentTarget.setPointerCapture(event.pointerId)
+              resizeDrag.current = {
+                pointerId: event.pointerId,
+                x: event.clientX,
+                width: panel.current.getBoundingClientRect().width,
+              }
+            }}
+            onPointerMove={(event) => {
+              const drag = resizeDrag.current
+              if (drag?.pointerId === event.pointerId)
+                resizePanel(drag.width + drag.x - event.clientX)
+            }}
+            onLostPointerCapture={() => {
+              resizeDrag.current = null
+            }}
+            onKeyDown={(event) => {
+              const widths: Record<string, number> = {
+                ArrowLeft: shownPanelWidth + 32,
+                ArrowRight: shownPanelWidth - 32,
+                Home: MIN_PANEL_WIDTH,
+                End: maxPanelWidth,
+              }
+              if (!Object.hasOwn(widths, event.key)) return
+              event.preventDefault()
+              resizePanel(widths[event.key]!)
+            }}
+          >
+            <span className="h-10 w-0.5 rounded-full bg-border group-hover:bg-ring group-active:bg-ring group-focus-visible:bg-ring" />
+          </div>
         </SheetContent>
       </Sheet>
     </>

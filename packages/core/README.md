@@ -32,6 +32,36 @@ the configured roles resource outside `invoke()` must also call
 active across replicas. Provider `get()` reserves `null` for cache misses; use
 a non-null envelope for negative caching.
 
+## Adapter contract tests
+
+Use the official runner-neutral checks against a disposable table or schema
+for your adapter. Each check creates its own fixture. Pass a writable text
+field, a factory for valid input, and a cleanup callback.
+
+```ts
+import { adapterContractTests, uuidv7 } from '@modern-admin/core'
+import { test } from 'bun:test'
+
+for (const check of adapterContractTests(async () => {
+  const { resource, dispose } = await createIsolatedTestResource()
+  return {
+    resource,
+    dispose,
+    labelField: 'name',
+    input: (name) => ({ id: uuidv7(), name }),
+    atomicUpdates: true,
+    transactions: true,
+  }
+})) {
+  test(check.name, check.run)
+}
+```
+
+The suite covers CRUD, filtering, counts and pagination. Enable the
+`atomicUpdates` and `transactions` checks when your adapter provides those
+capabilities. The same test cases work with any runner that accepts an
+async test function.
+
 ## Documentation
 
 Setup guides, architecture, and usage examples live in the

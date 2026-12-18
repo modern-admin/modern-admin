@@ -230,6 +230,10 @@ export const filterToWhere = (
 ): Record<string, unknown> => {
   const where: Record<string, unknown> = {}
   const topLevel: unknown[] = []
+  const setClause = (path: string, value: unknown) => {
+    if (Object.hasOwn(where, path)) topLevel.push({ [path]: value })
+    else where[path] = value
+  }
   const primaryPath = filter.resource
     .properties()
     .find((property) => property.isId())
@@ -249,15 +253,15 @@ export const filterToWhere = (
       if (isArray) {
         // Prisma's only valid empty-check for scalar lists; `null` is
         // rejected because list columns are non-nullable in Postgres.
-        where[path] = { isEmpty: true }
+        setClause(path, { isEmpty: true })
       } else if (isRequired && isString) {
         // A required string cannot be null, but it can still contain `''`.
-        where[path] = { equals: '', ...insensitive(dialect) }
+        setClause(path, { equals: '', ...insensitive(dialect) })
       } else if (isRequired) {
         // `field: null` is invalid for required Prisma scalars and relations.
         // Express the impossible match through the model's primary key so
         // every required type (including JSON/reference fields) stays valid.
-        where[primaryPath ?? path] = { in: [] }
+        setClause(primaryPath ?? path, { in: [] })
       } else if (isString) {
         topLevel.push({ OR: [{ [path]: null }, { [path]: '' }] })
       } else {
@@ -267,7 +271,7 @@ export const filterToWhere = (
     }
     if (operator === 'nempty') {
       if (isArray) {
-        where[path] = { isEmpty: false }
+        setClause(path, { isEmpty: false })
         return null
       }
       if (isRequired) {
@@ -312,19 +316,19 @@ export const filterToWhere = (
               : { equals: innerValue }
         }
         if (Object.keys(inner).length === 0) return null
-        where[path] = { is: inner }
+        setClause(path, { is: inner })
         return null
       }
 
       const coerced = coerceScalar(value as FilterValue, null)
       if (coerced != null && coerced !== '') {
-        where[path] = { is: { [relatedIdField]: { equals: coerced } } }
+        setClause(path, { is: { [relatedIdField]: { equals: coerced } } })
       }
       return null
     }
 
     const clause = buildClause(element, dialect)
-    if (clause !== undefined) where[path] = clause
+    if (clause !== undefined) setClause(path, clause)
     return null
   }, null)
 

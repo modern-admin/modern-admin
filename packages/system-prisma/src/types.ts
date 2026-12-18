@@ -9,6 +9,8 @@
  */
 
 export interface PrismaDelegate<TRow = any> {
+  /** Public field references on generated clients. Older schemas omit tenantId. */
+  readonly fields?: object
   findMany(args?: any): Promise<TRow[]>
   findUnique(args: { where: any }): Promise<TRow | null>
   findFirst(args?: any): Promise<TRow | null>

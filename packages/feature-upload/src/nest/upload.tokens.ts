@@ -1,3 +1,5 @@
+import type { IConfigStore } from '@modern-admin/core'
+
 /**
  * DI tokens + option types shared between `ModernAdminUploadModule`,
  * `UploadController`, and the sweeper service.
@@ -34,14 +36,10 @@ export interface ModernAdminUploadModuleOptions {
    * `isArray` property. Single-value properties always cap at 1. Default: 20.
    */
   maxFiles?: number
-  /**
-   * Suppress the single-instance startup warning.
-   *
-   * `PendingUploadsRegistry` is an in-process `Map`: behind a load balancer
-   * with ≥2 replicas the confirm/sweeper lifecycle can delete a just-saved
-   * file (see the class docs). The sweeper logs a warning once at startup to
-   * make this loud. Set `true` once you have confirmed a single-instance
-   * deployment (or accepted the risk) to silence it.
-   */
+  /** Shared persistent store with atomic compare-and-set. Use the same store on every replica. */
+  pendingStore?: IConfigStore
+  /** Persistent catalog for properties that opt into a media library. */
+  mediaLibraryStore?: IConfigStore
+  /** Enable process-local cleanup for deployments with exactly one instance. */
   acknowledgeSingleInstance?: boolean
 }

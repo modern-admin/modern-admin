@@ -317,6 +317,7 @@ export function buildAiAssistantTools({
   if (presenter) {
     tools.present_ui = presenter.tool
     tools.write_markdown = presenter.markdownTool
+    Object.assign(tools, presenter.documentTools)
   }
   const recordSource = (
     resourceId: string,

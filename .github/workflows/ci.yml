@@ -164,11 +164,21 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Test Drizzle against PostgreSQL
+        run: bun test packages/adapter-drizzle/test/resource-postgres.test.ts packages/adapter-drizzle/test/lifecycle-postgres.test.ts packages/system-drizzle/test/config-postgres.test.ts
+        env:
+          MODERN_ADMIN_DRIZZLE_TEST_URL: postgresql://admin:admin@postgres:5432/modern_admin
+
       - name: Generate Prisma client
         run: bun run --filter @modern-admin/app-api-prisma prisma:generate
 
       - name: Deploy Prisma migrations
         run: bun run --filter @modern-admin/app-api-prisma prisma:deploy
+
+      - name: Test Prisma adapter against PostgreSQL
+        run: bun test apps/api-prisma/test/lifecycle-postgres.test.ts
+        env:
+          MODERN_ADMIN_PRISMA_TEST_URL: postgresql://admin:admin@postgres:5432/modern_admin
 
       # The api-prisma server wires ModernAdminStaticUiModule, whose middleware
       # reads `packages/web/dist/standalone/index.html` at bootstrap and throws
@@ -181,6 +191,9 @@ jobs:
       # `e2e-visual` job (container) so baselines are font-deterministic.
       - name: Run e2e tests
         run: bun run e2e -- --grep-invert "Visual regression"
+
+      - name: Check organization isolation
+        run: bun run --cwd apps/e2e playwright test --config playwright.tenancy.config.ts
 
       - name: Upload Playwright report
         if: failure()

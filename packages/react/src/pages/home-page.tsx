@@ -32,7 +32,7 @@ import {
 } from '@modern-admin/ui'
 import { useResources, useCurrentUser } from '../hooks.js'
 import { useI18n } from '../i18n.js'
-import { Link } from '../router.js'
+import { Link, useNavigate, useRoute } from '../router.js'
 import { useDashboardCharts, ServerDashboardStore } from '../use-dashboard-charts.js'
 import { useAdminClient } from '../provider.js'
 import { useDialogs } from '../dialogs.js'
@@ -62,6 +62,8 @@ function LazyChartWidget(props: ChartWidgetProps): React.ReactElement {
 
 export function HomePage(): React.ReactElement {
   const { t } = useI18n()
+  const route = useRoute()
+  const navigate = useNavigate()
   const resources = useResources()
   const { user } = useCurrentUser()
   const adminClient = useAdminClient()
@@ -79,6 +81,8 @@ export function HomePage(): React.ReactElement {
     updateGroup,
     removeGroup,
     saveLayout,
+    persistenceError,
+    reload,
   } = useDashboardCharts({
     userId: user?.id ?? null,
     store: serverStore,
@@ -103,22 +107,12 @@ export function HomePage(): React.ReactElement {
   const [editingId, setEditingId] = React.useState<string | null>(null)
   // null = no dialog; 'new' = create; ChartGroup = edit-existing.
   const [groupDialog, setGroupDialog] = React.useState<ChartGroup | 'new' | null>(null)
-  const [activeGroupId, setActiveGroupId] = React.useState<string | null>(null)
+  const requestedGroupId = route.name === 'home' ? route.groupId : undefined
+  const activeGroup = groups.find((group) => group.id === requestedGroupId) ?? groups[0]
+  const activeGroupId = activeGroup?.id
+  const setActiveGroupId = (groupId: string): void => navigate({ name: 'home', groupId })
   // Chart being moved — null when dialog is closed.
   const [movingChart, setMovingChart] = React.useState<ChartDef | null>(null)
-
-  // Keep `activeGroupId` valid when groups change (group removed, list reloaded
-  // from store, etc.). When at least one group exists we always render charts
-  // bucketed by group, so we need a definite active id.
-  React.useEffect(() => {
-    if (groups.length === 0) {
-      setActiveGroupId(null)
-      return
-    }
-    if (!activeGroupId || !groups.some((g) => g.id === activeGroupId)) {
-      setActiveGroupId(groups[0]!.id)
-    }
-  }, [groups, activeGroupId])
 
   const editingChart = editingId ? charts.find((c) => c.id === editingId) : undefined
 
@@ -136,8 +130,6 @@ export function HomePage(): React.ReactElement {
     })
     return filtered.sort(byChartOrder)
   }, [charts, groups.length, activeGroupId, firstGroupId])
-
-  const activeGroup = activeGroupId ? (groups.find((g) => g.id === activeGroupId) ?? null) : null
 
   const layout = React.useMemo(() => dashboardLayout(visibleCharts), [visibleCharts])
   const [draft, setDraft] = React.useState<Tile[] | null>(null)
@@ -250,6 +242,26 @@ export function HomePage(): React.ReactElement {
           </div>
         </CardHeader>
         <CardContent className="p-3 pt-0 sm:p-6 sm:pt-0">
+          {persistenceError && (
+            <Alert className="mb-3" variant="destructive">
+              <AlertDescription>
+                {t(
+                  persistenceError === 'conflict'
+                    ? 'dashboard:conflict'
+                    : persistenceError === 'load'
+                      ? 'dashboard:loadError'
+                      : persistenceError === 'unavailable'
+                        ? 'dashboard:storageUnavailable'
+                        : 'toast:saveFailed',
+                )}
+                {(persistenceError === 'conflict' || persistenceError === 'load') && (
+                  <Button variant="outline" size="sm" onClick={reload}>
+                    {t('common:refresh')}
+                  </Button>
+                )}
+              </AlertDescription>
+            </Alert>
+          )}
           {groups.length > 0 && activeGroupId && (
             <Tabs value={activeGroupId} onValueChange={(v) => setActiveGroupId(v)} className="mb-4">
               <div className="flex items-end justify-between gap-2">
@@ -320,6 +332,9 @@ export function HomePage(): React.ReactElement {
                     onEdit={() => setEditingId(c.id)}
                     onDelete={() => void handleDeleteChart(c)}
                     onMove={() => setMovingChart(c)}
+                    onOpenRecords={(resourceId, filters) =>
+                      navigate({ name: 'list', resourceId, query: { filters } })
+                    }
                     onUpdate={(input) => updateChart(c.id, input)}
                   />
                 )}

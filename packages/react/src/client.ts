@@ -8,7 +8,23 @@ import type {
   AggregationOpName,
   AggregationStep,
   DashboardBlob,
+  CsvImportInput,
+  ActivitySnapshot,
+  AlertRuleInput,
+  AnalyticsAlertsSnapshot,
+  BulkEditInput,
+  BulkEditJob,
+  BulkEditOutcome,
+  BulkEditPreview,
+  CsvImportOptionsResponse,
+  CsvImportRowResult,
+  DataExportInput,
+  DataExportJob,
   FilterMap,
+  RolePermissions,
+  SavedView,
+  SavedViewInput,
+  SavedViewsResponse,
   MediaGenerationCatalogModel,
   MediaGenerationFileType,
 } from '@modern-admin/core'
@@ -16,7 +32,6 @@ import { appendFilterQuery } from './filter-query.js'
 import type {
   AdminConfig,
   CustomActionResponse,
-  CurrentUser,
   ListQuery,
   ListResponse,
   RecordResponse,
@@ -94,15 +109,38 @@ const buildQuery = (query?: ListQuery): string => {
   if (query.sortBy) params.set('sortBy', query.sortBy)
   if (query.direction) params.set('direction', query.direction)
   if (query.filters) appendFilterQuery(params, query.filters)
+  if (query.presentation) params.set('presentation', query.presentation)
+  if (query.calendarWindow) {
+    params.set('calendarWindow[from]', query.calendarWindow.from)
+    params.set('calendarWindow[until]', query.calendarWindow.until)
+  }
   const qs = params.toString()
   return qs ? `?${qs}` : ''
 }
+
+export interface PermissionMatrixResource {
+  id: string
+  name: string
+  actions: string[]
+}
+
+export interface RolePreviewInput {
+  roleId?: string
+  roleName: string
+  resourceId: string
+  recordId?: string
+  permissions: RolePermissions
+}
+
+export type RolePreviewResult = Record<string, 'allowed' | 'denied' | 'needsRecord' | 'unavailable'>
 
 /** Transport-facing contract consumed by the React context and hooks. */
 export interface IAdminClient {
   readonly apiBaseUrl: string
   config(): Promise<AdminConfig>
-  me(): Promise<{ user: CurrentUser }>
+  me(): Promise<import('./types.js').AdminSession>
+  /** Change the organization selected by the current browser tab. */
+  selectOrganization?(id: string): void
   login(email: string, password: string): Promise<void>
   getAuthUiProps(): Promise<AuthUiProps>
   loginSocial(provider: string, callbackUrl?: string): Promise<void>
@@ -122,6 +160,7 @@ export interface IAdminClient {
     resourceId: string,
     recordId: string,
     payload: Record<string, unknown>,
+    expectedVersion?: string,
   ): Promise<RecordResponse>
   delete(resourceId: string, recordId: string): Promise<void>
   bulkDelete(resourceId: string, recordIds: ReadonlyArray<string>): Promise<unknown>
@@ -164,6 +203,34 @@ export interface IAdminClient {
     actionName: string,
     payload?: Record<string, unknown>,
   ): Promise<CustomActionResponse>
+  bulkEdit?: {
+    fields(resourceId: string): Promise<{ fields: string[]; guard?: string }>
+    preview(resourceId: string, input: BulkEditInput): Promise<BulkEditPreview>
+    start(resourceId: string, id: string): Promise<{ id: string }>
+    jobs(resourceId: string): Promise<{ jobs: BulkEditJob[] }>
+    cancel(resourceId: string, id: string): Promise<BulkEditJob>
+    retry(resourceId: string, id: string): Promise<{ id: string }>
+    report(
+      resourceId: string,
+      id: string,
+    ): Promise<{ rows: Array<{ id: string; outcome: BulkEditOutcome }> }>
+  }
+  csvImportOptions?(resourceId: string): Promise<CsvImportOptionsResponse>
+  csvImport?(
+    resourceId: string,
+    operation: 'preview' | 'apply',
+    input: CsvImportInput,
+  ): Promise<{ rows: CsvImportRowResult[] }>
+  activity?(): Promise<ActivitySnapshot>
+  markActivityRead?(items: Array<{ id: string; at: number }>): Promise<void>
+  analyticsAlerts?(): Promise<AnalyticsAlertsSnapshot>
+  saveAnalyticsAlert?(input: AlertRuleInput, id?: string): Promise<{ id: string }>
+  removeAnalyticsAlert?(id: string): Promise<void>
+  startExport?(resourceId: string, input: DataExportInput): Promise<{ id: string }>
+  listExports?(resourceId: string): Promise<{ jobs: DataExportJob[] }>
+  cancelExport?(resourceId: string, id: string): Promise<DataExportJob>
+  retryExport?(resourceId: string, id: string): Promise<{ id: string }>
+  downloadExport?(resourceId: string, id: string): Promise<Blob>
   timeseries(query: TimeSeriesQuery): Promise<TimeSeriesResponse>
   listHistory(
     resourceId: string,
@@ -194,8 +261,21 @@ export interface IAdminClient {
     files: ReadonlyArray<File>,
     options?: UploadFilesOptions,
   ): Promise<UploadedFileInfo[]>
-  loadDashboard(): Promise<{ dashboard: DashboardBlob }>
-  saveDashboard(dashboard: DashboardBlob): Promise<{ ok: boolean }>
+  mediaLibrary?: MediaLibraryClient
+  permissionMatrix?(roleId?: string): Promise<PermissionMatrixResource[]>
+  previewRolePermissions?(input: RolePreviewInput): Promise<RolePreviewResult>
+  savedViews?(resourceId: string): Promise<SavedViewsResponse>
+  createSavedView?(
+    resourceId: string,
+    input: SavedViewInput & Pick<SavedView, 'visibility'>,
+  ): Promise<SavedView>
+  updateSavedView?(resourceId: string, view: SavedView, input: SavedViewInput): Promise<SavedView>
+  deleteSavedView?(resourceId: string, view: SavedView): Promise<void>
+  loadDashboard(): Promise<{ dashboard: DashboardBlob; revision?: string | null }>
+  saveDashboard(
+    dashboard: DashboardBlob,
+    revision?: string,
+  ): Promise<{ ok: boolean; revision?: string }>
   cacheStats(): Promise<CacheStatsResponse>
   resetCacheStats(): Promise<CacheStatsResponse>
   invalidateResourceCache(resourceId: string): Promise<{ ok: true }>
@@ -279,9 +359,18 @@ export class AdminClient implements IAdminClient {
   private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
   private readonly getCurrentUrl: () => string
   private readonly navigate: (url: string) => void
+  private readonly organizationKey: string
+  private organizationId: string | null = null
+  private demoSessionRestore: Promise<boolean> | null = null
 
   constructor(opts: AdminClientOptions = {}) {
     this.baseUrl = opts.baseUrl?.replace(/\/$/, '') ?? ''
+    this.organizationKey = `modern-admin:organization:${this.baseUrl}`
+    try {
+      this.organizationId = globalThis.sessionStorage?.getItem(this.organizationKey) ?? null
+    } catch {
+      // Storage may be unavailable in embedded or private browser contexts.
+    }
     this.credentials = opts.credentials ?? 'include'
     this.headers = opts.headers ?? {}
     this.demoSessionStorageKey = opts.persistDemoSession
@@ -308,13 +397,27 @@ export class AdminClient implements IAdminClient {
     return this.baseUrl
   }
 
-  private async requestOnce<T>(path: string, init: RequestInit = {}): Promise<T> {
+  selectOrganization(id: string): void {
+    globalThis.sessionStorage.setItem(this.organizationKey, id)
+  }
+
+  private scopedHeaders(): Record<string, string> {
+    return this.organizationId
+      ? { ...this.headers, 'x-modern-admin-tenant': this.organizationId }
+      : this.headers
+  }
+
+  private async requestOnce<T>(
+    path: string,
+    init: RequestInit = {},
+    read?: (response: Response) => Promise<T>,
+  ): Promise<T> {
     const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
       credentials: this.credentials,
       ...init,
       headers: {
-        'Content-Type': 'application/json',
-        ...this.headers,
+        ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...this.scopedHeaders(),
         ...(init.headers as Record<string, string> | undefined),
       },
     })
@@ -323,16 +426,17 @@ export class AdminClient implements IAdminClient {
       throw new AdminApiError(res.status, text || res.statusText)
     }
     if (res.status === 204) return undefined as T
-    return (await res.json()) as T
+    return read ? read(res) : ((await res.json()) as T)
   }
 
   private async request<T>(
     path: string,
     init: RequestInit = {},
     allowDemoRestore = true,
+    read?: (response: Response) => Promise<T>,
   ): Promise<T> {
     try {
-      return await this.requestOnce<T>(path, init)
+      return await this.requestOnce<T>(path, init, read)
     } catch (err) {
       const canRestore =
         allowDemoRestore &&
@@ -343,8 +447,120 @@ export class AdminClient implements IAdminClient {
       if (!canRestore) throw err
       const restored = await this.restoreDemoSession()
       if (!restored) throw err
-      return this.requestOnce<T>(path, init)
+      return this.requestOnce<T>(path, init, read)
     }
+  }
+
+  readonly bulkEdit: NonNullable<IAdminClient['bulkEdit']> = {
+    fields: (resourceId) => this.request(this.bulkEditPath(resourceId, 'fields')),
+    preview: (resourceId, input) =>
+      this.request(this.bulkEditPath(resourceId, 'preview'), {
+        method: 'POST',
+        body: JSON.stringify(input),
+      }),
+    start: (resourceId, id) =>
+      this.request(this.bulkEditPath(resourceId, `jobs/${encodeURIComponent(id)}`), {
+        method: 'POST',
+      }),
+    jobs: (resourceId) => this.request(this.bulkEditPath(resourceId, 'jobs')),
+    cancel: (resourceId, id) =>
+      this.request(this.bulkEditPath(resourceId, `jobs/${encodeURIComponent(id)}/cancel`), {
+        method: 'POST',
+      }),
+    retry: (resourceId, id) =>
+      this.request(this.bulkEditPath(resourceId, `jobs/${encodeURIComponent(id)}/retry`), {
+        method: 'POST',
+      }),
+    report: (resourceId, id) =>
+      this.request(this.bulkEditPath(resourceId, `jobs/${encodeURIComponent(id)}/report`)),
+  }
+
+  private bulkEditPath(resourceId: string, path: string) {
+    return `/admin/api/data-transfer/${encodeURIComponent(resourceId)}/bulk-edit/${path}`
+  }
+
+  csvImportOptions(resourceId: string) {
+    return this.request<CsvImportOptionsResponse>(
+      `/admin/api/data-transfer/${encodeURIComponent(resourceId)}/import`,
+    )
+  }
+
+  csvImport(resourceId: string, operation: 'preview' | 'apply', input: CsvImportInput) {
+    return this.request<{ rows: CsvImportRowResult[] }>(
+      `/admin/api/data-transfer/${encodeURIComponent(resourceId)}/import/${operation}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/vnd.modern-admin.csv+json' },
+        body: JSON.stringify(input),
+      },
+    )
+  }
+
+  activity() {
+    return this.request<ActivitySnapshot>('/admin/api/activity')
+  }
+
+  markActivityRead(items: Array<{ id: string; at: number }>) {
+    return this.request<void>('/admin/api/activity/read', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
+    })
+  }
+
+  analyticsAlerts() {
+    return this.request<AnalyticsAlertsSnapshot>('/admin/api/activity/alerts')
+  }
+
+  saveAnalyticsAlert(input: AlertRuleInput, id?: string) {
+    const path = '/admin/api/activity/alerts' + (id ? `/${encodeURIComponent(id)}` : '')
+    return this.request<{ id: string }>(path, {
+      method: id ? 'PUT' : 'POST',
+      body: JSON.stringify(input),
+    })
+  }
+
+  removeAnalyticsAlert(id: string) {
+    return this.request<void>(`/admin/api/activity/alerts/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  }
+
+  private exportPath(resourceId: string) {
+    return `/admin/api/data-transfer/${encodeURIComponent(resourceId)}/exports`
+  }
+
+  startExport(resourceId: string, input: DataExportInput) {
+    return this.request<{ id: string }>(this.exportPath(resourceId), {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  }
+
+  listExports(resourceId: string) {
+    return this.request<{ jobs: DataExportJob[] }>(this.exportPath(resourceId))
+  }
+
+  cancelExport(resourceId: string, id: string) {
+    return this.request<DataExportJob>(
+      `${this.exportPath(resourceId)}/${encodeURIComponent(id)}/cancel`,
+      { method: 'POST' },
+    )
+  }
+
+  retryExport(resourceId: string, id: string) {
+    return this.request<{ id: string }>(
+      `${this.exportPath(resourceId)}/${encodeURIComponent(id)}/retry`,
+      { method: 'POST' },
+    )
+  }
+
+  downloadExport(resourceId: string, id: string) {
+    return this.request(
+      `${this.exportPath(resourceId)}/${encodeURIComponent(id)}/download`,
+      {},
+      true,
+      (response) => response.blob(),
+    )
   }
 
   private readDemoSession(): StoredDemoSession | null {
@@ -378,19 +594,27 @@ export class AdminClient implements IAdminClient {
     }
   }
 
-  private async restoreDemoSession(): Promise<boolean> {
+  private restoreDemoSession(): Promise<boolean> {
     const session = this.readDemoSession()
-    if (!session) return false
-    try {
-      await this.request<unknown>(this.signInPath, {
-        method: 'POST',
-        body: JSON.stringify(session),
+    if (!session) return Promise.resolve(false)
+    if (this.demoSessionRestore) return this.demoSessionRestore
+
+    this.demoSessionRestore = this.requestOnce<unknown>(this.signInPath, {
+      method: 'POST',
+      body: JSON.stringify(session),
+    })
+      .then(
+        () => true,
+        (error: unknown) => {
+          if (isTransientAdminError(error)) throw error
+          if (error instanceof AdminApiError && error.status === 401) this.clearDemoSession()
+          return false
+        },
+      )
+      .finally(() => {
+        this.demoSessionRestore = null
       })
-      return true
-    } catch {
-      this.clearDemoSession()
-      return false
-    }
+    return this.demoSessionRestore
   }
 
   config(): Promise<AdminConfig> {
@@ -399,8 +623,8 @@ export class AdminClient implements IAdminClient {
 
   /** Resolve the current authenticated admin. Throws AdminApiError(401) when
    *  unauthenticated — callers should branch on that to render login. */
-  me(): Promise<{ user: CurrentUser }> {
-    return this.request<{ user: CurrentUser }>('/admin/api/auth/me')
+  me(): Promise<import('./types.js').AdminSession> {
+    return this.request<import('./types.js').AdminSession>('/admin/api/auth/me')
   }
 
   /** Email/password login via the host-mounted Better Auth handler. The
@@ -457,14 +681,24 @@ export class AdminClient implements IAdminClient {
    *  the provider's configured one — omit it unless the host registered that
    *  exact URL with the IdP, or the provider will reject the logout. */
   async logout(options?: { callbackURL?: string }): Promise<void> {
+    this.clearDemoSession()
     try {
+      // Sign out the last cookie even if a background sign-in was already in flight.
+      await this.demoSessionRestore?.catch(() => undefined)
       const result = await this.request<{ url?: string; redirect?: boolean }>(this.signOutPath, {
         method: 'POST',
         body: JSON.stringify(options?.callbackURL ? { callbackURL: options.callbackURL } : {}),
       })
       if (result?.url && result.redirect !== false) this.navigate(result.url)
     } finally {
-      this.clearDemoSession()
+      if (this.organizationId) {
+        this.organizationId = null
+        try {
+          globalThis.sessionStorage?.removeItem(this.organizationKey)
+        } catch {
+          // The next session still has to verify membership on the server.
+        }
+      }
     }
   }
 
@@ -509,10 +743,17 @@ export class AdminClient implements IAdminClient {
     resourceId: string,
     recordId: string,
     payload: Record<string, unknown>,
+    expectedVersion?: string,
   ): Promise<RecordResponse> {
     return this.request<RecordResponse>(
       `/admin/api/resources/${encodeURIComponent(resourceId)}/records/${encodeURIComponent(recordId)}/actions/edit`,
-      { method: 'PATCH', body: JSON.stringify(payload) },
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+        ...(expectedVersion !== undefined
+          ? { headers: { 'If-Match': `"${expectedVersion}"` } }
+          : {}),
+      },
     )
   }
 
@@ -747,7 +988,7 @@ export class AdminClient implements IAdminClient {
       const xhr = new XMLHttpRequest()
       xhr.open('POST', url, true)
       xhr.withCredentials = this.credentials !== 'omit'
-      for (const [k, v] of Object.entries(this.headers)) xhr.setRequestHeader(k, v)
+      for (const [k, v] of Object.entries(this.scopedHeaders())) xhr.setRequestHeader(k, v)
       xhr.responseType = 'text'
       xhr.upload.onprogress = (ev): void => {
         if (!options.onProgress) return
@@ -837,14 +1078,65 @@ export class AdminClient implements IAdminClient {
     return results.filter((r): r is UploadedFileInfo => r != null)
   }
 
+  permissionMatrix(roleId?: string): Promise<PermissionMatrixResource[]> {
+    const query = roleId ? `?${new URLSearchParams({ roleId })}` : ''
+    return this.request(`/admin/api/permissions-matrix${query}`)
+  }
+
+  previewRolePermissions(input: RolePreviewInput): Promise<RolePreviewResult> {
+    return this.request('/admin/api/permissions-matrix/preview', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  }
+
+  savedViews(resourceId: string): Promise<SavedViewsResponse> {
+    return this.request(`/admin/api/saved-views/${encodeURIComponent(resourceId)}`)
+  }
+
+  createSavedView(
+    resourceId: string,
+    input: SavedViewInput & Pick<SavedView, 'visibility'>,
+  ): Promise<SavedView> {
+    return this.request(`/admin/api/saved-views/${encodeURIComponent(resourceId)}`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  }
+
+  updateSavedView(resourceId: string, view: SavedView, input: SavedViewInput): Promise<SavedView> {
+    return this.request(
+      `/admin/api/saved-views/${encodeURIComponent(resourceId)}/${view.visibility}/${encodeURIComponent(view.id)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(input),
+      },
+    )
+  }
+
+  async deleteSavedView(resourceId: string, view: SavedView): Promise<void> {
+    await this.request(
+      `/admin/api/saved-views/${encodeURIComponent(resourceId)}/${view.visibility}/${encodeURIComponent(view.id)}`,
+      {
+        method: 'DELETE',
+      },
+    )
+  }
+
   /** Load the current user's dashboard layout from the server config store. */
-  loadDashboard(): Promise<{ dashboard: DashboardBlob }> {
-    return this.request<{ dashboard: DashboardBlob }>('/admin/api/dashboard')
+  loadDashboard(): Promise<{ dashboard: DashboardBlob; revision?: string | null }> {
+    return this.request<{ dashboard: DashboardBlob; revision?: string | null }>(
+      '/admin/api/dashboard',
+    )
   }
 
   /** Persist the current user's dashboard layout to the server config store. */
-  saveDashboard(dashboard: DashboardBlob): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>('/admin/api/dashboard', {
+  saveDashboard(
+    dashboard: DashboardBlob,
+    revision?: string,
+  ): Promise<{ ok: boolean; revision?: string }> {
+    return this.request<{ ok: boolean; revision?: string }>('/admin/api/dashboard', {
+      ...(revision ? { headers: { 'If-Match': `"${revision}"` } } : {}),
       method: 'PUT',
       body: JSON.stringify(dashboard),
     })
@@ -952,12 +1244,32 @@ export class AdminClient implements IAdminClient {
     const qs = `?field=${encodeURIComponent(field)}&key=${encodeURIComponent(key)}`
     const res = await this.fetchImpl(
       `${this.baseUrl}/admin/api/resources/${encodeURIComponent(resourceId)}/actions/upload${qs}`,
-      { method: 'DELETE', credentials: this.credentials, headers: this.headers },
+      { method: 'DELETE', credentials: this.credentials, headers: this.scopedHeaders() },
     )
     if (!res.ok && res.status !== 404) {
       const text = await res.text().catch(() => '')
       throw new AdminApiError(res.status, text || res.statusText)
     }
+  }
+
+  private mediaLibraryPath(target: MediaLibraryTarget, suffix = '', values = {}): string {
+    const { resourceId, field, recordId } = target
+    const query = new URLSearchParams({ field, ...(recordId ? { recordId } : {}), ...values })
+    return `/admin/api/resources/${encodeURIComponent(resourceId)}/media-library${suffix}?${query}`
+  }
+
+  readonly mediaLibrary: MediaLibraryClient = {
+    list: (target, search, before, signal) =>
+      this.request(this.mediaLibraryPath(target, '', { search, ...(before ? { before } : {}) }), {
+        signal,
+      }),
+    upload: (target, file) => {
+      const body = new FormData()
+      body.append('file', file)
+      return this.request(this.mediaLibraryPath(target), { method: 'POST', body })
+    },
+    usage: (target, key, signal) =>
+      this.request(this.mediaLibraryPath(target, '/usage', { key }), { signal }),
   }
 
   /**
@@ -966,9 +1278,7 @@ export class AdminClient implements IAdminClient {
    * because vision models expect raw bytes, not base64-stringified payloads.
    *
    * Supports an optional `signal` for cancellation and the demo-session 401
-   * auto-restore logic (matching the behaviour of `request()`). Cannot use
-   * `requestOnce` directly because that always sets `Content-Type: application/json`,
-   * which would override the browser-generated multipart boundary.
+   * auto-restore logic (matching the behaviour of `request()`).
    */
   async aiFillFromImage(
     resourceId: string,
@@ -985,7 +1295,7 @@ export class AdminClient implements IAdminClient {
         credentials: this.credentials,
         // Intentionally omit Content-Type — the browser sets it automatically
         // with the correct multipart/form-data boundary.
-        headers: this.headers,
+        headers: this.scopedHeaders(),
         body: form,
         signal: options.signal,
       })
@@ -1176,6 +1486,8 @@ export interface TimeSeriesResponse {
   sql?: string
   /** `false` when the resource's adapter does not implement aggregateTimeSeries. */
   supported: boolean
+  /** The normal list cannot reproduce this aggregation's row scope. */
+  drilldownSupported?: false
   /** Populated when `groupByLabelResource` was set — maps series key → title. */
   resolvedLabels?: Record<string, string>
   /**
@@ -1491,6 +1803,23 @@ export interface UploadedFileInfo {
   mimeType: string
 }
 
+export interface MediaLibraryTarget {
+  resourceId: string
+  field: string
+  recordId?: string
+}
+
+export interface MediaLibraryClient {
+  list(
+    target: MediaLibraryTarget,
+    search: string,
+    before?: string,
+    signal?: AbortSignal,
+  ): Promise<{ files: UploadedFileInfo[]; next?: string }>
+  upload(target: MediaLibraryTarget, file: File): Promise<UploadedFileInfo>
+  usage(target: MediaLibraryTarget, key: string, signal?: AbortSignal): Promise<{ count: number }>
+}
+
 /** Bytes-loaded snapshot emitted by `XMLHttpRequest.upload.onprogress`. */
 export interface UploadProgress {
   loaded: number
@@ -1577,6 +1906,15 @@ export class AdminApiError extends Error {
     super(message)
     this.name = 'AdminApiError'
   }
+}
+
+export function isTransientAdminError(error: unknown): boolean {
+  return (
+    !(error instanceof AdminApiError) ||
+    error.status === 408 ||
+    error.status === 429 ||
+    error.status >= 500
+  )
 }
 
 /** Extract a human-readable message from any error thrown by AdminClient.
