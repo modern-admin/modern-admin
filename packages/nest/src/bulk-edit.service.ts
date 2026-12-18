@@ -38,6 +38,7 @@ import {
   assertTransferFilters,
   resolveTransferIdentity,
   transferDigest,
+  transferNamespace,
   transferScope,
 } from './transfer-access.js'
 
@@ -77,6 +78,7 @@ interface Target {
 
 interface Plan {
   owner: string
+  namespace?: string
   tenantId?: string
   scope: string
   resourceId: string
@@ -238,6 +240,7 @@ export class BulkEditService implements OnModuleInit, OnApplicationShutdown {
     const id = uuidv7()
     const plan: Plan = {
       owner: principal.id,
+      namespace: this.namespace,
       tenantId: this.admin.tenantContext(principal)?.tenantId,
       scope: await transferScope(this.admin, principal),
       resourceId,
@@ -331,6 +334,7 @@ export class BulkEditService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async run(job: BulkJob, token?: string): Promise<null> {
+    if (job.data.namespace !== this.namespace) throw new UnrecoverableError('accessChanged')
     if (!token || !job.id) throw new UnrecoverableError('missingLock')
     if (job.timestamp + RETENTION * 1000 < Date.now()) throw new UnrecoverableError('expired')
     const id = job.id
@@ -513,10 +517,15 @@ export class BulkEditService implements OnModuleInit, OnApplicationShutdown {
 
   private owned(plan: Plan, resourceId: string, principal: CurrentAdmin) {
     return (
+      plan.namespace === this.namespace &&
       plan.owner === principal.id &&
       plan.resourceId === resourceId &&
       plan.tenantId === this.admin.tenantContext(principal)?.tenantId
     )
+  }
+
+  private get namespace() {
+    return transferNamespace(this.admin.options)
   }
 
   private async assertOwned(plan: Plan, resourceId: string, principal: CurrentAdmin) {
@@ -536,7 +545,12 @@ export class BulkEditService implements OnModuleInit, OnApplicationShutdown {
     return this.key(
       'history',
       transferDigest(
-        JSON.stringify([principal.id, this.admin.tenantContext(principal)?.tenantId, resourceId]),
+        JSON.stringify([
+          principal.id,
+          this.admin.tenantContext(principal)?.tenantId,
+          resourceId,
+          ...(this.namespace === undefined ? [] : [this.namespace]),
+        ]),
       ),
     )
   }

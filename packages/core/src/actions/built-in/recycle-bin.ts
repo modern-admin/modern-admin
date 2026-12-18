@@ -17,11 +17,13 @@ export const restoreAction: Action<RecordActionResponse> = {
   actionType: 'record',
   component: null,
   custom: { labelKey: 'record:restore' },
-  async isAccessible({ admin, resource, currentAdmin }) {
+  async isAccessible(context) {
+    const { admin, resource, currentAdmin, record } = context
+    if (!record?.get(resource.decorate().options.recycleBin!.field)) return false
     const id = resource.decorate().id
     return (
       (await admin.canAccess(id, 'trash', currentAdmin)) &&
-      (await admin.canAccess(id, 'edit', currentAdmin))
+      (await admin.canEditArchivedRecord(context))
     )
   },
   isVisible: ({ record, resource }) =>

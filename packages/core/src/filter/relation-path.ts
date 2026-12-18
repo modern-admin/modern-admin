@@ -67,12 +67,14 @@ export async function canAccessRelationPath(
   for (const [index, entry] of entries.entries()) {
     const resourceId = entry.resource.decorate().id
     if (!(await context.admin.canAccess(resourceId, 'list', context.currentAdmin))) return false
-    if (!(await entry.property.isAccessible({ ...context, resource: entry.resource }))) return false
+    const entryContext = context.admin.propertyAccessContext(entry.resource, context.currentAdmin)
+    if (!(await entry.property.isAccessible({ ...context, ...entryContext }))) return false
     const fields = entry.property.property.referenceFields()
     const target = entries[index + 1]?.resource
     if (fields && target) {
       const key = target.decorate().getPropertyByKey(fields[0]!)
-      if (!key || (!key.isId() && !(await key.isAccessible({ ...context, resource: target }))))
+      const targetContext = context.admin.propertyAccessContext(target, context.currentAdmin)
+      if (!key || (!key.isId() && !(await key.isAccessible({ ...context, ...targetContext }))))
         return false
     }
   }

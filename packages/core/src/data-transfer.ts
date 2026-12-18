@@ -109,7 +109,13 @@ export interface CsvImportInput {
   delimiter: CsvDelimiter
   mapping: Array<string | null>
   duplicates: CsvDuplicatePolicy
-  lines?: Array<{ line: number; expected?: 'create' | 'update' }>
+  lines?: Array<{ line: number; expected?: 'create' | 'update'; target?: CsvImportTarget }>
+}
+
+/** The record observed during preview. Required when applying an update. */
+export interface CsvImportTarget {
+  recordId: string
+  version?: string
 }
 
 export interface CsvImportIssue {
@@ -123,6 +129,7 @@ export interface CsvImportRowResult {
   line: number
   status: 'create' | 'update' | 'created' | 'updated' | 'skipped' | 'error'
   issues: CsvImportIssue[]
+  target?: CsvImportTarget
 }
 
 export type DataExportFormat = 'csv' | 'json'

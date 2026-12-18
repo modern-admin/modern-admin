@@ -1,10 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { ModernAdmin } from '../src/modern-admin.js'
 import { BaseProperty } from '../src/adapters/base-property.js'
-import { ForbiddenError, ValidationError } from '../src/errors'
+import { ForbiddenError, RecordNotFoundError, ValidationError } from '../src/errors'
 import type { ActionContext, ListActionResponse, RecordActionResponse } from '../src/actions'
 import type { FindOptions, ParamsType } from '../src/adapters/types.js'
-import type { Filter } from '../src/filter/filter.js'
+import { MemoryCacheProvider } from '../src/ports'
+import type { PropertyContext } from '../src/decorators'
+import { Filter } from '../src/filter/filter.js'
 import type { TenantOptions } from '../src/tenancy.js'
 import { FakeResource } from './_helpers/fake-adapter.js'
 
@@ -51,6 +53,221 @@ describe('opt-in organization boundaries', () => {
       }),
     ).toThrow('cannot enforce')
     expect(admin.resources).toHaveLength(0)
+  })
+
+  test('shared caches isolate role permissions by deployment and fence stale reads', async () => {
+    const cache = new MemoryCacheProvider()
+    const withRoles = (namespace: string, actions: string[]) =>
+      new ModernAdmin({
+        cache,
+        rolesResourceId: 'roles',
+        tenancy: { ...tenancy, namespace },
+        resources: [
+          {
+            resource: new FakeResource({
+              name: 'roles',
+              rows: [{ id: 'reader', permissions: { posts: actions } }],
+            }),
+            options: { tenancy: { mode: 'platform' } },
+          },
+        ],
+      })
+    const first = withRoles('first', ['list', 'show'])
+    const second = withRoles('second', ['list'])
+    const replica = withRoles('first', ['list', 'show'])
+    expect(await first.getRolePermissions('reader')).toEqual({ posts: ['list', 'show'] })
+    expect(await second.getRolePermissions('reader')).toEqual({ posts: ['list'] })
+    expect(await replica.getRolePermissions('reader')).toEqual({ posts: ['list', 'show'] })
+    await first.invalidateRolePermissionsCache('reader')
+
+    const roles = first.findResource('roles')
+    const findOne = roles.findOne.bind(roles)
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    roles.findOne = async (id) => {
+      const row = await findOne(id)
+      started.resolve()
+      await finish.promise
+      return row
+    }
+    const pending = first.getRolePermissions('reader')
+    await started.promise
+    try {
+      await roles.update('reader', { permissions: { posts: ['list'] } })
+      await replica.invalidateRolePermissionsCache('reader')
+    } finally {
+      finish.resolve()
+    }
+    await pending
+    expect(await first.getRolePermissions('reader')).toEqual({ posts: ['list'] })
+  })
+
+  test('config evaluates access with a scoped resource and exposes tenant activity features', async () => {
+    class Posts extends FakeResource {
+      override supportsTenantIsolation() {
+        return true
+      }
+
+      override async count(filter: Filter) {
+        const owner = this.ownerPredicate()
+        return owner?.tenantId === 'alpha' ? super.count(filter) : 0
+      }
+    }
+    const resource = new Posts({
+      name: 'posts',
+      properties: [
+        new BaseProperty({ path: 'id', isId: true }),
+        new BaseProperty({ path: 'name' }),
+        new BaseProperty({ path: 'secret' }),
+      ],
+      rows: [{ id: '1', owner: 'alpha', name: 'Public', secret: 'Redacted' }],
+    })
+    const admin = new ModernAdmin({
+      tenancy,
+      features: { activity: true, analyticsAlerts: true, mediaGeneration: true },
+      resources: [
+        {
+          resource,
+          options: {
+            titleProperty: 'secret',
+            tenancy: { mode: 'tenant', field: 'owner' },
+            actions: {
+              list: {
+                isAccessible: async ({ tenant, resource }: ActionContext) =>
+                  tenant?.tenantId === 'alpha' &&
+                  (await resource.count(new Filter({}, resource))) > 0,
+              },
+            },
+            properties: {
+              name: {
+                isAccessible: ({ tenant, resource }: PropertyContext) =>
+                  tenant?.tenantId === 'alpha' && tenant === resource.tenantContext,
+              },
+              secret: {
+                isAccessible: ({ tenant }: PropertyContext) => tenant?.tenantId !== 'alpha',
+              },
+            },
+          },
+        },
+      ],
+    })
+    const alpha = (await admin.resolveTenantPrincipal(identity, 'alpha'))!
+    const beta = (await admin.resolveTenantPrincipal(identity, 'beta'))!
+    const config = await admin.toJSON(alpha)
+    expect(config.features).toMatchObject({
+      activity: true,
+      analyticsAlerts: true,
+      mediaGeneration: false,
+    })
+    expect(config.resources[0]?.actions.some(({ name }) => name === 'list')).toBeTrue()
+    expect(config.resources[0]?.properties.some(({ path }) => path === 'name')).toBeTrue()
+    expect(config.resources[0]?.properties.some(({ path }) => path === 'secret')).toBeFalse()
+    const { record } = await admin.invoke<RecordActionResponse>(
+      { method: 'get', params: { action: 'show', resourceId: 'posts', recordId: '1' } },
+      alpha,
+    )
+    expect(record.params).toEqual({ id: '1', name: 'Public' })
+    expect(record.title).toBe('1')
+    expect(
+      (await admin.toJSON(beta)).resources[0]?.actions.some(({ name }) => name === 'list'),
+    ).toBeFalse()
+  })
+
+  test('restore checks edit access on the archived record in its verified organization', async () => {
+    let singleReads = 0
+    class Posts extends FakeResource {
+      override supportsTenantIsolation() {
+        return true
+      }
+
+      override supportsRecordLifecycle(field: string, kind: 'version' | 'archive') {
+        return field === 'deletedAt' && kind === 'archive'
+      }
+
+      override async find(filter: Filter) {
+        const owner = this.ownerPredicate()!
+        const archive = this.archivePredicate()!
+        return (await super.find(filter, {})).filter(
+          (row) =>
+            row.get(owner.field) === owner.tenantId &&
+            Boolean(row.get(archive.field)) === archive.archived,
+        )
+      }
+
+      override async findOne(id: string) {
+        singleReads++
+        return (await this.find(new Filter({}, this))).find((row) => row.id() === id) ?? null
+      }
+
+      override async restore(id: string) {
+        if (!(await this.findOne(id))) throw new RecordNotFoundError(id, this.id())
+        return this.update(id, this.archiveData(null))
+      }
+    }
+    const deletedAt = new Date()
+    const resource = new Posts({
+      name: 'posts',
+      rows: [
+        { id: 'active', owner: 'alpha', author: 'editor' },
+        { id: 'own', owner: 'alpha', author: 'editor', deletedAt, source: 9007199254740993n },
+        { id: 'other', owner: 'alpha', author: 'colleague', deletedAt },
+        { id: 'outside', owner: 'beta', author: 'editor', deletedAt },
+      ],
+    })
+    const admin = new ModernAdmin({
+      tenancy,
+      resources: [
+        {
+          resource,
+          options: {
+            tenancy: { mode: 'tenant', field: 'owner' },
+            recycleBin: { field: 'deletedAt' },
+            actions: {
+              edit: {
+                isAccessible: ({ record, currentAdmin }: ActionContext) =>
+                  record!.get('author') === currentAdmin?.id &&
+                  (!record!.get('deletedAt') || typeof record!.get('source') === 'bigint'),
+              },
+            },
+          },
+        },
+      ],
+    })
+    const principal = await admin.resolveTenantPrincipal(identity, 'alpha')
+    const list = (action: 'list' | 'trash') =>
+      admin.invoke<ListActionResponse>(
+        { method: 'get', params: { resourceId: 'posts', action } },
+        principal,
+      )
+    const restore = (recordId: string) =>
+      admin.invoke<RecordActionResponse>(
+        { method: 'post', params: { resourceId: 'posts', action: 'restore', recordId } },
+        principal,
+      )
+
+    expect((await list('list')).records[0]?.recordActions).not.toContain('restore')
+    const { records } = await list('trash')
+    expect(singleReads).toBe(0)
+    expect(records.find(({ id }) => id === 'own')?.recordActions).toContain('restore')
+    expect(records.find(({ id }) => id === 'other')?.recordActions).not.toContain('restore')
+    expect(
+      await admin.canAccess(
+        'posts',
+        'edit',
+        principal,
+        resource.build({
+          id: 'outside',
+          author: 'editor',
+          deletedAt,
+        }),
+        { archived: true },
+      ),
+    ).toBeFalse()
+    await expect(restore('other')).rejects.toThrow(ForbiddenError)
+    await expect(restore('outside')).rejects.toThrow(RecordNotFoundError)
+    expect((await restore('own')).record.id).toBe('own')
+    expect((await list('list')).records.map(({ id }) => id)).toContain('own')
+    expect((await list('trash')).records.map(({ id }) => id)).not.toContain('own')
   })
 
   test('membership is verified once per principal and checked again on revocation', async () => {

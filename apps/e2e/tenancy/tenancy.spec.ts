@@ -34,6 +34,9 @@ test('one session uses independent organizations across REST and GraphQL', async
   const b = await betaList.json()
   expect(a.meta.total).toBe(3)
   expect(b.meta.total).toBe(7)
+  expect(a.records[0].params.authorId).toBeTruthy()
+  expect(b.records[0].params.authorId).toBeTruthy()
+  expect(a.records[0].populated.authorId.params.name).toBe('Alpha')
   expect((await betaSession.json()).user.role).toBe('tenant-viewer')
   const authors = '/admin/api/resources/tenantAuthors/actions/list'
   for (const [headers, name] of [
@@ -58,14 +61,12 @@ test('one session uses independent organizations across REST and GraphQL', async
       })
     ).status(),
   ).toBe(404)
-  expect(
-    (
-      await request.post(posts + '/actions/new', {
-        headers: alpha,
-        data: { title: 'Cross-organization', authorId: b.records[0].params.authorId },
-      })
-    ).status(),
-  ).toBe(400)
+  const crossOrganization = await request.post(posts + '/actions/new', {
+    headers: alpha,
+    data: { title: 'Cross-organization', authorId: b.records[0].params.authorId },
+  })
+  expect(crossOrganization.status()).toBe(400)
+  expect((await crossOrganization.json()).propertyErrors.authorId.type).toBe('foreignKey')
   expect(
     (
       await request.post(posts + '/actions/new', {

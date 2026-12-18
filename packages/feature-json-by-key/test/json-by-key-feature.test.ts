@@ -497,6 +497,37 @@ describe('jsonByKeyFeature() — file diff & pending confirmation', () => {
     expect(provider.delete).not.toHaveBeenCalledWith('new-eu.jpg')
   })
 
+  it('rejects new media library references and preserves existing shared files during cleanup', async () => {
+    const admin = new ModernAdmin()
+    const provider = makeProvider()
+    const options = jsonByKeyFeature({
+      controlField: 'region',
+      keys: ['eu'],
+      properties: { previews: { child: { type: 'file', upload: { provider } } } },
+    })({})
+    const shared = `modern-admin-media/library/${uuidv7()}.png`
+    const [before] = options.actions!.edit!.before as Before[]
+    const request = {
+      method: 'patch' as const,
+      params: { action: 'edit', resourceId: 'listing' },
+      payload: { previews__eu: shared },
+    }
+    const prepareEdit = async (record?: ReturnType<typeof makeRecord>) => {
+      const context = { admin, record } as unknown as ActionContext
+      const prepared = await before!(request, context)
+      for (const prepare of context.beforeHandler ?? []) await prepare(prepared)
+    }
+    const record = makeRecord({ previews: { eu: shared } })
+    await expect(prepareEdit()).rejects.toMatchObject({
+      propertyErrors: { previews__eu: { message: 'mediaLibrary:unavailable' } },
+    })
+    await prepareEdit(record)
+
+    await getAfter(options, 'edit')[0]!({ record: { params: {} } }, {}, { record })
+    await getAfter(options, 'delete')[0]!({}, {}, { record })
+    expect(provider.delete).not.toHaveBeenCalled()
+  })
+
   it('confirms freshly-uploaded keys after new', async () => {
     const provider = makeProvider()
     const feature = jsonByKeyFeature({

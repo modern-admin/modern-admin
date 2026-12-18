@@ -24,6 +24,7 @@ import {
   assertTransferFilters,
   resolveTransferIdentity,
   transferDigest,
+  transferNamespace,
   transferScope,
 } from './transfer-access.js'
 import type { ModernAdminModuleOptions } from './module.js'
@@ -37,6 +38,7 @@ const HISTORY_SIZE = 30
 
 interface ExportData {
   owner: string
+  namespace?: string
   tenantId?: string
   resourceId: string
   input: DataExportInput
@@ -125,7 +127,7 @@ export class DataExportService implements OnModuleInit, OnApplicationShutdown {
     ])
     await this.queue.add(
       'export',
-      { resourceId, input, scope, owner: principal.id, tenantId },
+      { resourceId, input, scope, owner: principal.id, tenantId, namespace: this.namespace },
       {
         jobId: id,
         attempts: 2,
@@ -192,6 +194,7 @@ export class DataExportService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async run(job: ExportJob): Promise<ExportResult | null> {
+    if (job.data.namespace !== this.namespace) throw new UnrecoverableError('accessChanged')
     const { resourceId, input } = job.data
     const id = job.id!
     if (Date.now() - job.timestamp > (this.retention + 86400) * 1000) {
@@ -308,17 +311,27 @@ export class DataExportService implements OnModuleInit, OnApplicationShutdown {
 
   private isOwned(job: ExportJob, resourceId: string, principal: CurrentAdmin) {
     return (
+      job.data.namespace === this.namespace &&
       job.data.owner === principal.id &&
       job.data.resourceId === resourceId &&
       job.data.tenantId === this.admin.tenantContext(principal)?.tenantId
     )
   }
 
+  private get namespace() {
+    return transferNamespace(this.admin.options)
+  }
+
   private historyKey(principal: CurrentAdmin, resourceId: string) {
     return this.key(
       'history',
       transferDigest(
-        JSON.stringify([principal.id, this.admin.tenantContext(principal)?.tenantId, resourceId]),
+        JSON.stringify([
+          principal.id,
+          this.admin.tenantContext(principal)?.tenantId,
+          resourceId,
+          ...(this.namespace === undefined ? [] : [this.namespace]),
+        ]),
       ),
     )
   }

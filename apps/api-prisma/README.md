@@ -162,11 +162,16 @@ valid rows, then download the row report as needed. For corrections, upload
 the corrected file and choose **Skip existing records** to preserve rows
 that were imported successfully. **Update existing records** changes only
 the mapped fields other than the matching key. Repeated keys within one
-file are reported as errors.
+file are reported as errors. Updates require a preview of the target record.
+For resources with optimistic locking, edits made after preview require a
+fresh preview before retrying.
 
 For other resources, register a writable, filterable, database-unique
 text or numeric property as `dataTransfer.imports[resourceId].matchBy`. Use
-`normalizeKey` if write hooks normalize that property. Import applies the
+`normalizeKey` if write hooks normalize that property. Import rejects numeric
+cells outside JavaScript's safe integer range and decimals that would change
+when converted to a JavaScript number. Use a text field for exact identifiers
+that exceed those limits. Import applies the
 same property validation rules as the React form and calls the usual
 `new` or `edit` action when saving. Use an action's read-only `validate`
 callback for domain checks that should run during both preview and saving.
@@ -177,6 +182,12 @@ and visible columns. Reopen it to see progress, cancel, retry, or download.
 Exports read live data in pages. Concurrent writes can change which rows
 or values appear. Files are limited to 100,000 rows or 16 MiB and expire
 after 24 hours by default.
+
+Deployments that use tenancy and share Redis must set a distinct
+`tenancy.namespace` for each application. Run every worker and API replica
+of an application with the same namespace. The namespace also scopes the
+export and bulk edit queues, so tasks from an older unscoped queue need to be
+started again from the application.
 
 To enable background export in another Nest host, configure the Redis-backed
 `QueueModule.forRoot` and provide `dataTransfer.export.resolveCurrentAdmin`

@@ -213,7 +213,7 @@ export class SavedViewsController {
 
   private async settingsAccess(resourceId: string, currentAdmin: CurrentAdmin) {
     const resource = await this.assertListAccess(resourceId, currentAdmin)
-    const context = { resource, admin: this.admin, currentAdmin, cache: this.admin.cache }
+    const context = this.admin.propertyAccessContext(resource, currentAdmin)
     const decorator = resource.decorate()
     const metadata = decorator.toJSON()
     const paths = await this.admin.accessiblePropertyPaths(resource, currentAdmin)

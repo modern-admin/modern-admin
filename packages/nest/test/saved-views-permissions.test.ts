@@ -171,4 +171,37 @@ describe('permissions matrix', () => {
     )
     expect(await admin.getRolePermissions('viewer')).toEqual({ documents: ['list', 'show'] })
   })
+
+  test('nested access checks use draft grants during role previews', async () => {
+    const { admin } = setup()
+    const [resource] = admin.registerResources({
+      resources: [
+        {
+          resource: new FakeResource({ name: 'imports', rows: [] }),
+          options: {
+            actions: {
+              prepare: {
+                actionType: 'resource',
+                handler: () => {
+                  throw new Error('Access preview must never run the handler')
+                },
+                isAccessible: ({ admin, resource, currentAdmin }: ActionContext) =>
+                  admin.canAccess(resource.decorate().id, 'list', currentAdmin),
+              },
+            },
+          },
+        },
+      ],
+    })
+    const permissions = { imports: ['prepare', 'list'] }
+    const results = await admin.previewRolePermissions(
+      resource!,
+      'viewer',
+      permissions,
+      owner.currentAdmin,
+    )
+    expect(results.prepare).toBe('allowed')
+    expect(await admin.canAccess('imports', 'prepare', viewer.currentAdmin)).toBeFalse()
+    expect(await admin.getRolePermissions('viewer')).toEqual({ documents: ['list', 'show'] })
+  })
 })

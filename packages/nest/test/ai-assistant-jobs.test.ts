@@ -158,6 +158,33 @@ describe('assistant jobs', () => {
     expect(await aiTaskStore.get(pending.taskId)).toMatchObject({ status: 'failed' })
   })
 
+  test('workers in another deployment cannot claim or fail an assistant task', async () => {
+    const deployment = (namespace: string) =>
+      new ModernAdmin({
+        tenancy: {
+          namespace,
+          resolve: async () => ({ tenantId: 'alpha', role: 'viewer', accessVersion: '1' }),
+        },
+      })
+    const admin = deployment('shop')
+    const { service, job, configStore, aiTaskStore, aiAssistant } = fixture(undefined, admin)
+    const otherWorker = new AiAssistantService(deployment('library'), {
+      configStore,
+      aiTaskStore,
+      aiAssistant,
+    })
+    const principal = await admin.resolveTenantPrincipal(user, 'alpha')
+    const { taskId } = await service.enqueueChat([...messages], principal, uuidv7())
+    const delivery = job()
+
+    await expect(otherWorker.runChatJob(delivery)).rejects.toBeInstanceOf(ForbiddenException)
+    expect(await otherWorker.failStalledChatJob(delivery, true)).toBe(false)
+    expect((await aiTaskStore.get(taskId))?.status).toBe('pending')
+
+    await expect(service.runChatJob(delivery)).resolves.toMatchObject({ text: 'ok' })
+    expect((await aiTaskStore.get(taskId))?.status).toBe('succeeded')
+  })
+
   test('a cancellation during generation blocks late dashboard writes and completion', async () => {
     const { service, aiTaskStore, configStore, send, job } = fixture(async ({ tools }) => {
       await aiTaskStore.updateStatus(job().taskId, { status: 'cancelled' })

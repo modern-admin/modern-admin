@@ -76,12 +76,19 @@ const isPrismaResourceConfig = (raw: unknown): raw is PrismaResourceConfig =>
 
 const buildForeignKeyReferenceMap = (
   model: DmmfModel,
-): Record<string, { resourceId: string; fields: readonly string[] | null }> => {
-  const map: Record<string, { resourceId: string; fields: readonly string[] | null }> = {}
+): Record<
+  string,
+  { resourceId: string; fields: readonly string[] | null; sourceFields: readonly string[] }
+> => {
+  const map: ReturnType<typeof buildForeignKeyReferenceMap> = {}
   for (const field of model.fields) {
-    if (field.kind !== 'object') continue
-    for (const fk of field.relationFromFields ?? []) {
-      map[fk] = { resourceId: field.type, fields: field.relationToFields ?? null }
+    if (field.kind !== 'object' || !field.relationFromFields) continue
+    for (const fk of field.relationFromFields) {
+      map[fk] = {
+        resourceId: field.type,
+        fields: field.relationToFields ?? null,
+        sourceFields: field.relationFromFields,
+      }
     }
   }
   return map
@@ -130,6 +137,7 @@ export class PrismaResource extends BaseResource {
           index + 1,
           foreignKeyReferences[field.name]?.resourceId ?? null,
           foreignKeyReferences[field.name]?.fields ?? null,
+          foreignKeyReferences[field.name]?.sourceFields ?? null,
         ),
     )
   }

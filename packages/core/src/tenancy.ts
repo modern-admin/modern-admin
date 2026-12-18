@@ -41,7 +41,7 @@ export type ResourceTenancy = z.infer<typeof resourceTenancyZ>
 
 /** Use in stores whose existing keys contain a resource ID or scope owner. */
 export function tenantStorageKey(
-  tenant: TenantContext | undefined,
+  tenant: Pick<TenantContext, 'tenantId'> | undefined,
   key: string,
   namespace = '',
 ): string {

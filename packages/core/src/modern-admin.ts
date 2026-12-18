@@ -21,6 +21,7 @@ import {
 } from './actions'
 import type { ResourceDecorator, ResourceJSON } from './decorators/resource-decorator.js'
 import type { ActionDecorator } from './decorators/action-decorator.js'
+import type { PropertyContextBase } from './decorators/property-options.js'
 import {
   ResourcesFactory,
   type Adapter,
@@ -267,6 +268,10 @@ export class ModernAdmin {
   private cacheDependents: Map<string, { responses: Set<string>; rollups: Set<string> }> | null =
     null
   private readonly tenancy?: TenantResolver
+  private readonly resourceValidators = new Set<(resources: readonly BaseResource[]) => void>()
+  private readonly draftRolePermissions = new WeakMap<CurrentAdmin, RolePermissions>()
+  private readonly loadedArchiveRecords = new WeakMap<ActionContext, BaseRecord>()
+  private readonly archivePages = new WeakMap<ActionContext, Map<string, BaseRecord>>()
 
   constructor(public readonly options: ModernAdminOptions = {}) {
     // Publish the opted-in commercial feature flags into the process-global
@@ -321,7 +326,14 @@ export class ModernAdmin {
     const resourceId = this.options.rolesResourceId
     if (!resourceId) return null
     const cached = await this.cacheRuntime.read<{ permissions: RolePermissions | null }>(
-      cacheKey('role-perms', resourceId, roleName),
+      cacheKey(
+        'role-perms',
+        stableCacheStringify([
+          this.options.tenancy?.namespace ?? this.rootPath,
+          resourceId,
+          roleName,
+        ]),
+      ),
       {
         enabled: true,
         ttl: Math.max(1, this.options.rolePermissionsCacheTtl ?? 300),
@@ -511,7 +523,6 @@ export class ModernAdmin {
         const path = property.path()
         const value = params[path]
         const reference = property.reference()
-        const fields = property.property.referenceFields()
         if (
           !reference ||
           !property.property.isStored() ||
@@ -522,18 +533,55 @@ export class ModernAdmin {
           continue
         if (
           (typeof value === 'string' || typeof value === 'number') &&
-          (!fields || fields.length === 1) &&
-          this.canExposeReference(resource, reference) &&
-          (await this.loadReferences(reference, [String(value)], principal, fields?.[0])).has(
-            String(value),
+          this.canExposeReference(resource, reference)
+        ) {
+          const field = this.referenceLookupField(resource, path, reference)
+          if (
+            field !== null &&
+            (await this.loadReferences(reference, [String(value)], principal, field)).has(
+              String(value),
+            )
           )
-        )
-          continue
+            continue
+        }
         throw new ValidationError({
           [path]: { type: 'foreignKey', message: 'Related record not found' },
         })
       }
     })
+  }
+
+  /**
+   * @internal Resolve the lookup column for a scalar FK. Undefined denotes the
+   * primary key and null denotes a tuple that cannot be resolved by a scalar.
+   */
+  referenceLookupField(
+    resource: BaseResource,
+    path: string,
+    reference: string,
+  ): string | undefined | null {
+    const property = resource.property(path)
+    const fields = property?.referenceFields()
+    if (!fields) return undefined
+    if (fields.length === 1) return fields[0]
+    // Both sides are scoped to the same verified owner, so the owner
+    // predicate supplies the other component of this foreign key.
+    const source = resource.decorate().options.tenancy
+    const sourceFields = property?.referenceSourceFields()
+    if (
+      fields.length !== 2 ||
+      source?.mode !== 'tenant' ||
+      sourceFields?.length !== 2 ||
+      path === source.field
+    )
+      return null
+    const ownerIndex = sourceFields.indexOf(source.field)
+    const fieldIndex = sourceFields.indexOf(path)
+    if (ownerIndex === -1 || fieldIndex === -1) return null
+    const target = this.findResource(reference).decorate().options.tenancy
+    return target?.mode === 'tenant' && fields[ownerIndex] === target.field
+      ? fields[fieldIndex]!
+      : null
   }
 
   /** Fetch once per relation. Only rows loaded here enter the per-record access check. */
@@ -614,6 +662,9 @@ export class ModernAdmin {
       existing.add(id)
       return true
     })
+    if (added.length) {
+      for (const validate of this.resourceValidators) validate([...this.resources, ...added])
+    }
     this.tenancy?.configure(added, this.options.rolesResourceId)
     for (const r of added) {
       this.resources.push(r)
@@ -621,6 +672,12 @@ export class ModernAdmin {
     }
     if (added.length > 0) this.cacheDependents = null
     return added
+  }
+
+  /** Validate the current resource set and each subsequent registration before publishing it. */
+  validateRegisteredResources(validate: (resources: readonly BaseResource[]) => void): void {
+    validate(this.resources)
+    this.resourceValidators.add(validate)
   }
 
   /**
@@ -645,8 +702,9 @@ export class ModernAdmin {
     decorator: ResourceDecorator,
     actionDecorator: ActionDecorator,
     context: ActionContext,
+    draftPermissions?: RolePermissions,
   ): Promise<void> {
-    const gate = await this.resolvePrincipalGate(context.currentAdmin)
+    const gate = await this.resolvePrincipalGate(context.currentAdmin, draftPermissions)
     const denial = gate(decorator.id, actionDecorator.name())
     if (denial) throw new ForbiddenError(denial)
 
@@ -719,19 +777,25 @@ export class ModernAdmin {
    * realtime gateway gating room joins and GraphQL subscription setup — can
    * decide access without executing anything. Non-authorization errors
    * (e.g. a role lookup blowing up) propagate.
+   * Set archived when checking another action's policy against a row in the recycle bin.
    */
   async canAccess(
     resourceId: string,
     action: string,
     currentAdmin?: CurrentAdmin,
     record?: BaseRecord,
+    { archived = false }: { archived?: boolean } = {},
   ): Promise<boolean> {
     let resource: BaseResource
     try {
       if (this.tenancy && !this.tenantContext(currentAdmin))
         currentAdmin = await this.tenancy.resolve(currentAdmin)
       resource = this.resourceForPrincipal(resourceId, currentAdmin)
-      if (record && resource.tenantContext) {
+      const recycleBin = resource.decorate().options.recycleBin
+      if (archived && !recycleBin) return false
+      const useRecycleBin = useArchiveScope(resource, action, archived)
+      if (useRecycleBin) resource = resource.forRecycleBin()
+      if (record && (resource.tenantContext || useRecycleBin)) {
         const scoped = await resource.findOne(record.id())
         if (!scoped) return false
         record = scoped
@@ -753,8 +817,38 @@ export class ModernAdmin {
       ...(record && actionDecorator.actionType() === 'record' ? { record } : {}),
       ...(currentAdmin !== undefined ? { currentAdmin } : {}),
     }
+    if (record && useArchiveScope(resource, action, archived))
+      this.loadedArchiveRecords.set(context, record)
+    return this.canAccessWithContext(decorator, actionDecorator, context)
+  }
+
+  /** @internal Reuse an archived row loaded by the current action for its edit policy. */
+  async canEditArchivedRecord(context: ActionContext): Promise<boolean> {
+    const { record, resource, currentAdmin } = context
+    if (!record) return false
+    const decorator = resource.decorate()
+    if (this.loadedArchiveRecords.get(context) !== record || record.resource !== resource)
+      return this.canAccess(decorator.id, 'edit', currentAdmin, record, { archived: true })
+    const edit = decorator.getAction('edit')
+    return edit
+      ? this.canAccessWithContext(decorator, edit, { ...context, action: edit.toDescriptor() })
+      : false
+  }
+
+  /** @internal Retain adapter values for archive policies before serializing a page. */
+  rememberArchivePage(context: ActionContext, records: BaseRecord[]): void {
+    if (context.action.name === 'trash' && useArchiveScope(context.resource, context.action.name))
+      this.archivePages.set(context, new Map(records.map((record) => [record.id(), record])))
+  }
+
+  private async canAccessWithContext(
+    decorator: ResourceDecorator,
+    actionDecorator: ActionDecorator,
+    context: ActionContext,
+  ): Promise<boolean> {
     try {
-      await this.assertActionAccess(decorator, actionDecorator, context)
+      const draft = context.currentAdmin && this.draftRolePermissions.get(context.currentAdmin)
+      await this.assertActionAccess(decorator, actionDecorator, context, draft)
       return true
     } catch (err) {
       if (err instanceof ForbiddenError) return false
@@ -771,6 +865,7 @@ export class ModernAdmin {
     record?: BaseRecord,
   ): Promise<Record<string, 'allowed' | 'denied' | 'needsRecord' | 'unavailable'>> {
     const principal = { ...currentAdmin, role }
+    this.draftRolePermissions.set(principal, permissions)
     const gate = await this.resolvePrincipalGate(principal, permissions)
     const decorator = resource.decorate()
     const actions = decorator.toJSON().actions
@@ -801,7 +896,7 @@ export class ModernAdmin {
           return [action.name, 'unavailable'] as const
         }
       }),
-    )
+    ).finally(() => this.draftRolePermissions.delete(principal))
     return Object.fromEntries(entries)
   }
 
@@ -849,7 +944,8 @@ export class ModernAdmin {
       if (id) {
         const record = await resource.findOne(id)
         if (record) context.record = record
-        else if (tenant) throw new RecordNotFoundError(id, decorator.id)
+        else if (tenant || (decorator.options.recycleBin && request.params.action === 'restore'))
+          throw new RecordNotFoundError(id, decorator.id)
       }
     } else if (actionDecorator.actionType() === 'bulk') {
       const ids = (request.params.recordIds ?? '').split(',').filter(Boolean)
@@ -863,6 +959,8 @@ export class ModernAdmin {
       }
     }
 
+    if (context.record && useArchiveScope(resource, request.params.action))
+      this.loadedArchiveRecords.set(context, context.record)
     await this.assertActionAccess(decorator, actionDecorator, context)
 
     return { decorator, actionDecorator, context }
@@ -1185,22 +1283,20 @@ export class ModernAdmin {
         )
       }
       const principal = currentAdmin ?? undefined
+      const tenant = this.tenantContext(principal)
       const available = this.options.tenancy
         ? this.resources.filter((r) => r.decorate().options.tenancy?.mode !== 'platform')
         : this.resources
       return Promise.all([
         this.resolvePrincipalGate(principal),
         Promise.all(
-          available.map((r) =>
-            r.decorate().toJSON({
-              admin: this,
-              resource: r,
-              cache: this.cache,
-              // `PropertyContextBase.currentAdmin` is optional; omitting it is
-              // how an access check sees "anonymous".
-              ...(principal ? { currentAdmin: principal } : {}),
-            }),
-          ),
+          available.map((r) => {
+            const resource = tenant ? this.resourceForPrincipal(r.decorate().id, principal) : r
+            return resource.decorate().toJSON({
+              ...this.propertyAccessContext(resource, principal),
+              cacheRuntime: this.cacheRuntime,
+            })
+          }),
         ),
       ]).then(([gate, resources]) => ({
         rootPath: this.rootPath,
@@ -1219,6 +1315,8 @@ export class ModernAdmin {
                 savedViews: this.options.features?.savedViews,
                 csvImportResources: this.options.features?.csvImportResources,
                 backgroundExport: this.options.features?.backgroundExport,
+                activity: this.options.features?.activity,
+                analyticsAlerts: this.options.features?.analyticsAlerts,
                 realtime: this.options.features?.realtime,
                 history: this.options.features?.history ?? false,
                 auditLog: this.options.features?.auditLog ?? false,
@@ -1240,16 +1338,27 @@ export class ModernAdmin {
     }
   }
 
-  async accessiblePropertyPaths(
-    resource: BaseResource,
-    currentAdmin?: CurrentAdmin,
-  ): Promise<Set<string>> {
-    const context = {
+  propertyAccessContext(resource: BaseResource, currentAdmin?: CurrentAdmin): PropertyContextBase {
+    const tenant = this.tenantContext(currentAdmin)
+    if (this.tenancy && !tenant) throw new ForbiddenError()
+    if (resource.tenantContext && resource.tenantContext.tenantId !== tenant?.tenantId)
+      throw new ForbiddenError()
+    if (tenant && !resource.tenantContext)
+      resource = this.resourceForPrincipal(resource.decorate().id, currentAdmin)
+    return {
       admin: this,
       resource,
       cache: this.cache,
       ...(currentAdmin !== undefined ? { currentAdmin } : {}),
+      ...(tenant ? { tenant } : {}),
     }
+  }
+
+  async accessiblePropertyPaths(
+    resource: BaseResource,
+    currentAdmin?: CurrentAdmin,
+  ): Promise<Set<string>> {
+    const context = this.propertyAccessContext(resource, currentAdmin)
     const entries = await Promise.all(
       resource.decorate().properties.map(async (property) => ({
         path: property.path(),
@@ -1276,7 +1385,7 @@ export class ModernAdmin {
     currentAdmin?: CurrentAdmin,
   ): Promise<RecordJSON> {
     const allowed = await this.accessiblePropertyPaths(resource, currentAdmin)
-    return filterRecordJSONByPropertyPaths(record, allowed)
+    return filterRecordJSONByPropertyPaths(record, allowed, resource.titlePropertyPath())
   }
 
   /**
@@ -1324,15 +1433,19 @@ export class ModernAdmin {
     // Predicates read `record.params.*`, so rebuild a BaseRecord from the
     // serialized params rather than threading the original instances through
     // the response shape (they're gone by now — the handler returned JSON).
+    const archivePage = this.archivePages.get(context)
     const namesFor = async (json: RecordJSON): Promise<string[]> => {
       const record = resource.build(json.params)
+      const archiveRecord = archivePage?.get(json.id)
       const checked = await Promise.all(
         candidates.map(async (action) => {
+          const archivedRestore = action.name() === 'restore' && archiveRecord
           const actionContext: ActionContext = {
             ...context,
-            record,
+            record: archivedRestore || record,
             action: action.toDescriptor(),
           }
+          if (archivedRestore) this.loadedArchiveRecords.set(actionContext, archivedRestore)
           const [visible, accessible] = await Promise.all([
             action.isVisible(actionContext),
             action.isAccessible(actionContext),
@@ -1377,7 +1490,9 @@ export class ModernAdmin {
     if (!recordResponse.record && !recordResponse.records) return response
 
     const allowed = await this.accessiblePropertyPaths(context.resource, context.currentAdmin)
-    const project = (record: RecordJSON) => filterRecordJSONByPropertyPaths(record, allowed)
+    const titlePath = context.resource.titlePropertyPath()
+    const project = (record: RecordJSON) =>
+      filterRecordJSONByPropertyPaths(record, allowed, titlePath)
     return {
       ...response,
       ...(recordResponse.record ? { record: project(recordResponse.record) } : {}),
@@ -1387,6 +1502,12 @@ export class ModernAdmin {
 }
 
 export const ACTIONS = BUILT_IN_ACTIONS
+
+const useArchiveScope = (resource: BaseResource, action: string, archived = false): boolean =>
+  Boolean(
+    resource.decorate().options.recycleBin &&
+    (archived || action === 'trash' || action === 'restore'),
+  )
 
 /**
  * Permissions claim attached by `BetterAuthProvider` (or any other auth
@@ -1453,8 +1574,13 @@ const filterParamsByPropertyPaths = (params: ParamsType, allowed: Set<string>): 
   return unflatten(result) as ParamsType
 }
 
-const filterRecordJSONByPropertyPaths = (record: RecordJSON, allowed: Set<string>): RecordJSON => ({
+const filterRecordJSONByPropertyPaths = (
+  record: RecordJSON,
+  allowed: Set<string>,
+  titlePath: string | null,
+): RecordJSON => ({
   ...record,
+  ...(titlePath && !pathAllowed(titlePath, allowed) ? { title: record.id } : {}),
   params: filterParamsByPropertyPaths(record.params, allowed),
   populated: Object.fromEntries(
     Object.entries(record.populated).filter(([key]) => pathAllowed(key, allowed)),

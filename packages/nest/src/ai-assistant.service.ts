@@ -392,7 +392,7 @@ export class AiAssistantService {
   async failStalledChatJob(data: AiAssistantChatJobData, terminal = false): Promise<boolean> {
     const store = this.requireTaskStore()
     const task = await store.get(data.taskId)
-    if (task?.kind !== AI_ASSISTANT_CHAT_JOB) return false
+    if (task?.kind !== AI_ASSISTANT_CHAT_JOB || !this.matchesChatDelivery(task, data)) return false
     if (task.status !== 'running' && !(terminal && task.status === 'pending')) return false
     const error = translate(
       data.locale,
@@ -415,11 +415,7 @@ export class AiAssistantService {
     const store = this.requireTaskStore()
     const task = await store.get(data.taskId)
     if (!task || task.kind !== AI_ASSISTANT_CHAT_JOB) throw new NotFoundException()
-    if (
-      task.input.tenantScope !== data.tenantScope ||
-      (task.userId && task.userId !== String(data.currentAdmin?.id ?? ''))
-    )
-      throw new ForbiddenException()
+    if (!this.matchesChatDelivery(task, data)) throw new ForbiddenException()
     if (task.status === 'succeeded' && task.output) return publicOutput(task.output)
     const claimed = await store.claim(data.taskId)
     if (!claimed) throw new ConflictException()
@@ -719,11 +715,29 @@ export class AiAssistantService {
   }
 
   private tenantScope(principal?: CurrentAdmin): string | undefined {
-    const tenancy = this.admin.options.tenancy
-    if (!tenancy) return undefined
+    if (!this.admin.options.tenancy) return undefined
     const tenant = this.admin.tenantContext(principal)
     if (!tenant) throw new ForbiddenException()
-    return tenantStorageKey(tenant, 'assistant', tenancy.namespace ?? this.admin.rootPath)
+    return this.assistantScope(tenant.tenantId)
+  }
+
+  private assistantScope(tenantId: string): string {
+    return tenantStorageKey(
+      { tenantId },
+      'assistant',
+      this.admin.options.tenancy?.namespace ?? this.admin.rootPath,
+    )
+  }
+
+  private matchesChatDelivery(task: AiTask, data: AiAssistantChatJobData): boolean {
+    if (task.userId && task.userId !== String(data.currentAdmin?.id ?? '')) return false
+    if (task.input.tenantScope !== data.tenantScope) return false
+    if (!this.admin.options.tenancy) return data.tenantScope === undefined
+    return (
+      !!data.tenantId &&
+      task.input.tenantId === data.tenantId &&
+      data.tenantScope === this.assistantScope(data.tenantId)
+    )
   }
 
   private requireTaskStore() {

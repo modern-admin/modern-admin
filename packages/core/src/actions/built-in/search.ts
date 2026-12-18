@@ -146,7 +146,17 @@ const handler = async (
       tags: context.admin.actionCacheTags(context, [listTag(resourceId)]),
     },
     async () => {
-      const { titlePath, fields } = collectSearchableFields(context)
+      const searchable = collectSearchableFields(context)
+      const allowed = context.tenant
+        ? await context.admin.accessiblePropertyPaths(resource, context.currentAdmin)
+        : undefined
+      const fields = allowed
+        ? searchable.fields.filter((path) => allowed.has(path))
+        : searchable.fields
+      const titlePath =
+        searchable.titlePath && (!allowed || allowed.has(searchable.titlePath))
+          ? searchable.titlePath
+          : null
       const seen = new Set<string>()
       const collected: BaseRecord[] = []
       const add = (record: BaseRecord): void => {

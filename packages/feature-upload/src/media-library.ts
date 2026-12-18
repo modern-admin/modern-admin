@@ -115,19 +115,21 @@ class MediaLibrary {
 const catalogs = new WeakMap<ModernAdmin, MediaLibrary>()
 
 export function configureMediaLibrary(admin: ModernAdmin, store: IConfigStore): void {
-  const providers = new Map<string, RegisteredUploadConfig['provider']>()
-  for (const resource of admin.resources) {
-    for (const property of resource.decorate().properties) {
-      const id = property.custom().uploadProviderId
-      const config = typeof id === 'string' ? UploadProviderRegistry.get(id) : undefined
-      if (!config?.mediaLibrary) continue
-      const previous = providers.get(config.mediaLibrary)
-      if (previous && previous !== config.provider) {
-        throw new Error(`Media library "${config.mediaLibrary}" must share one upload provider`)
+  admin.validateRegisteredResources((resources) => {
+    const providers = new Map<string, RegisteredUploadConfig['provider']>()
+    for (const resource of resources) {
+      for (const property of resource.decorate().properties) {
+        const id = property.custom().uploadProviderId
+        const config = typeof id === 'string' ? UploadProviderRegistry.get(id) : undefined
+        if (!config?.mediaLibrary) continue
+        const previous = providers.get(config.mediaLibrary)
+        if (previous && previous !== config.provider) {
+          throw new Error(`Media library "${config.mediaLibrary}" must share one upload provider`)
+        }
+        providers.set(config.mediaLibrary, config.provider)
       }
-      providers.set(config.mediaLibrary, config.provider)
     }
-  }
+  })
   catalogs.set(admin, new MediaLibrary(store))
 }
 

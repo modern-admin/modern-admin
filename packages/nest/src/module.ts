@@ -1,6 +1,7 @@
 import { type DynamicModule, Module, type Type, type Provider } from '@nestjs/common'
 import { DiscoveryModule } from '@nestjs/core'
-import { QueueModule } from '@modern-admin/queue'
+import { BullModule } from '@nestjs/bullmq'
+import { transferDigest, transferNamespace, transferQueueOptions } from './transfer-access.js'
 import {
   ModernAdmin,
   type CurrentAdmin,
@@ -229,6 +230,9 @@ export interface ModernAdminModuleOptions extends ModernAdminOptions {
 @Module({})
 export class ModernAdminFeatureModule {}
 
+@Module({})
+class ModernAdminOptionsModule {}
+
 /**
  * Derive the SPA capability flags from the optional subsystems the host
  * has wired into `ModernAdminModuleOptions`. The frontend reads these via
@@ -257,7 +261,7 @@ const deriveFeatures = (
   activity: Boolean(
     options.dataTransfer?.export ||
     options.dataTransfer?.bulkEdit ||
-    (options.aiTaskStore && (options.aiAssistant || options.mediaGeneration)) ||
+    (!options.tenancy && options.aiTaskStore && (options.aiAssistant || options.mediaGeneration)) ||
     analyticsAlertsEnabled(options),
   ),
   analyticsAlerts: analyticsAlertsEnabled(options),
@@ -325,19 +329,21 @@ const buildControllers = (
   MediaGenerationWebhookController,
 ]
 
-const buildImports = (
-  aiEnabled: boolean,
-  bullQueueEnabled: boolean,
+const adminQueueNames = (
+  assistantEnabled: boolean,
   exportEnabled: boolean,
   bulkEditEnabled: boolean,
-): NonNullable<DynamicModule['imports']> => [
-  DiscoveryModule,
-  ...(bulkEditEnabled ? [QueueModule.register({ queues: [BULK_EDIT_QUEUE] })] : []),
-  ...(exportEnabled ? [QueueModule.register({ queues: [DATA_EXPORT_QUEUE] })] : []),
-  ...(aiEnabled && bullQueueEnabled
-    ? [QueueModule.register({ queues: [AI_ASSISTANT_QUEUE] })]
-    : []),
+) => [
+  ...(assistantEnabled ? [AI_ASSISTANT_QUEUE] : []),
+  ...(exportEnabled ? [DATA_EXPORT_QUEUE] : []),
+  ...(bulkEditEnabled ? [BULK_EDIT_QUEUE] : []),
 ]
+
+function adminQueueOptions(name: string, options: ModernAdminModuleOptions): { prefix?: string } {
+  if (name !== AI_ASSISTANT_QUEUE) return transferQueueOptions(options)
+  const namespace = transferNamespace(options)
+  return namespace === undefined ? {} : { prefix: `modern-admin-ai-${transferDigest(namespace)}` }
+}
 
 /**
  * Providers shared by both entry points. `optionsProviders` differs (a value
@@ -401,10 +407,20 @@ export class ModernAdminModule {
       ...options,
       features: deriveFeatures(options),
     })
+    const queues = adminQueueNames(aiEnabled && bullQueueEnabled, exportEnabled, bulkEditEnabled)
     return {
       module: ModernAdminModule,
       global: options.global ?? false,
-      imports: buildImports(aiEnabled, bullQueueEnabled, exportEnabled, bulkEditEnabled),
+      imports: [
+        DiscoveryModule,
+        ...(queues.length
+          ? [
+              BullModule.registerQueue(
+                ...queues.map((name) => ({ name, ...adminQueueOptions(name, options) })),
+              ),
+            ]
+          : []),
+      ],
       controllers: buildControllers(aiEnabled, exportEnabled, bulkEditEnabled),
       providers: buildProviders(aiEnabled, bullQueueEnabled, exportEnabled, bulkEditEnabled, [
         { provide: MODERN_ADMIN_OPTIONS, useValue: options },
@@ -492,20 +508,42 @@ export class ModernAdminModule {
     const bullQueueEnabled = opts.aiAssistantQueue !== 'external'
     const exportEnabled = opts.backgroundExport ?? false
     const bulkEditEnabled = opts.bulkEdit ?? false
-    return {
-      module: ModernAdminModule,
-      global: opts.global ?? false,
-      imports: [
-        ...buildImports(aiEnabled, bullQueueEnabled, exportEnabled, bulkEditEnabled),
-        ...(opts.imports ?? []),
-      ],
-      controllers: buildControllers(aiEnabled, exportEnabled, bulkEditEnabled),
-      providers: buildProviders(aiEnabled, bullQueueEnabled, exportEnabled, bulkEditEnabled, [
+    const optionsModule: DynamicModule = {
+      module: ModernAdminOptionsModule,
+      imports: opts.imports,
+      providers: [
         {
           provide: MODERN_ADMIN_OPTIONS,
           useFactory: opts.useFactory,
           inject: opts.inject as never[],
         },
+      ],
+      exports: [MODERN_ADMIN_OPTIONS],
+    }
+    const queues = adminQueueNames(aiEnabled && bullQueueEnabled, exportEnabled, bulkEditEnabled)
+    return {
+      module: ModernAdminModule,
+      global: opts.global ?? false,
+      imports: [
+        DiscoveryModule,
+        ...(opts.imports ?? []),
+        optionsModule,
+        ...(queues.length
+          ? [
+              BullModule.registerQueueAsync(
+                ...queues.map((name) => ({
+                  name,
+                  imports: [optionsModule],
+                  inject: [MODERN_ADMIN_OPTIONS],
+                  useFactory: (options: ModernAdminModuleOptions) =>
+                    adminQueueOptions(name, options),
+                })),
+              ),
+            ]
+          : []),
+      ],
+      controllers: buildControllers(aiEnabled, exportEnabled, bulkEditEnabled),
+      providers: buildProviders(aiEnabled, bullQueueEnabled, exportEnabled, bulkEditEnabled, [
         {
           provide: MODERN_ADMIN,
           useFactory: (resolved: ModernAdminModuleOptions) => {
@@ -530,7 +568,7 @@ export class ModernAdminModule {
           inject: [MODERN_ADMIN_OPTIONS],
         },
       ]),
-      exports: MODULE_EXPORTS,
+      exports: [...MODULE_EXPORTS.filter((token) => token !== MODERN_ADMIN_OPTIONS), optionsModule],
     }
   }
 }

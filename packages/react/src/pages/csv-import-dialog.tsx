@@ -87,8 +87,8 @@ export function CsvImportDialog({
 
   const mapping = manualMapping ?? autoMapping(parsed?.header ?? [], resource, properties ?? [])
   const valid = parsed?.header && info && mapping.includes(info.matchBy)
-  const ready = rows.flatMap(({ line, status }) =>
-    status === 'create' || status === 'update' ? [{ line, expected: status }] : [],
+  const ready = rows.flatMap(({ line, status, target }) =>
+    status === 'create' || status === 'update' ? [{ line, expected: status, target }] : [],
   )
   const failed = rows.filter((row) => row.status === 'error').length
   const written = rows.filter((row) => row.status === 'created' || row.status === 'updated').length

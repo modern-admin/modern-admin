@@ -9,10 +9,22 @@ import {
   type CurrentAdmin,
   type FilterMap,
   type ModernAdmin,
+  type ModernAdminOptions,
 } from '@modern-admin/core'
 
 export const transferDigest = (value: string): string =>
   createHash('sha256').update(value).digest('hex')
+
+export function transferNamespace(options: ModernAdminOptions): string | undefined {
+  if (options.tenancy) return options.tenancy.namespace ?? options.rootPath ?? '/admin'
+}
+
+export function transferQueueOptions(options: ModernAdminOptions): { prefix?: string } {
+  const namespace = transferNamespace(options)
+  return namespace === undefined
+    ? {}
+    : { prefix: `modern-admin-transfer-${transferDigest(namespace)}` }
+}
 
 export async function assertTransferFilters(
   admin: ModernAdmin,
@@ -20,7 +32,7 @@ export async function assertTransferFilters(
   filters: FilterMap | undefined,
   principal: CurrentAdmin,
 ): Promise<void> {
-  const context = { admin, resource, cache: admin.cache, currentAdmin: principal }
+  const context = admin.propertyAccessContext(resource, principal)
   for (const path of Object.keys(filters ?? {})) {
     try {
       const configured = resource.decorate().getPropertyByKey(path)
@@ -43,7 +55,10 @@ export async function transferScope(admin: ModernAdmin, principal: CurrentAdmin)
   const permissions = admin.options.rolesResourceId
     ? await admin.getRolePermissions(principal.role)
     : null
-  return transferDigest(stableStringify([principal, permissions, admin.tenantContext(principal)]))
+  const scope: unknown[] = [principal, permissions, admin.tenantContext(principal)]
+  const namespace = transferNamespace(admin.options)
+  if (namespace !== undefined) scope.push(namespace)
+  return transferDigest(stableStringify(scope))
 }
 
 export async function resolveTransferIdentity(

@@ -22,6 +22,7 @@ import {
   RecordConflictError,
   ValidationError,
   buildPropertySchema,
+  coerceScalar,
   evaluateShowWhen,
   parseCsv,
   type ActionRequest,
@@ -29,6 +30,7 @@ import {
   type CsvImportIssue,
   type CsvImportOptionsResponse,
   type CsvImportRowResult,
+  type CsvImportTarget,
   type ModernAdmin,
   type PropertyJSON,
   type RecordActionResponse,
@@ -50,6 +52,12 @@ const inputZ = z
         z.object({
           line: z.number().int().positive(),
           expected: z.enum(['create', 'update']).optional(),
+          target: z
+            .object({
+              recordId: z.string().min(1).max(512),
+              version: z.string().max(512).optional(),
+            })
+            .optional(),
         }),
       )
       .max(CSV_IMPORT_MAX_ROWS)
@@ -161,16 +169,22 @@ export class CsvImportController {
       throw new BadRequestException({ key: 'transfer:invalidMapping' })
     }
     const selected = body.lines
-      ? new Map(body.lines.map(({ line, expected }) => [line, expected]))
+      ? new Map(body.lines.map((selection) => [selection.line, selection]))
       : null
     const keySchema = buildPropertySchema(match, (key) => key)
+    const storedMatch = resource.property(config.matchBy)
     const keys = new Map<string | number, number>()
     const prepared = rows.map((row) => {
       const raw = row.cells[matchIndex]?.trim() ?? ''
       if (!raw) return { ...row, key: null, keyIssue: 'missingKey' }
-      const parsed = keySchema.safeParse(config.normalizeKey?.(raw) ?? raw)
+      const normalized = config.normalizeKey?.(raw) ?? raw
+      const parsed = keySchema.safeParse(normalized)
       const key = parsed.success ? parsed.data : null
-      if ((typeof key !== 'string' || !key.trim()) && typeof key !== 'number') {
+      const filterKey = typeof key === 'string' ? coerceScalar(key, storedMatch) : key
+      if (
+        ((typeof key !== 'string' || !key.trim()) && typeof key !== 'number') ||
+        !preservesNumbers(normalized, filterKey)
+      ) {
         return { ...row, key: null, keyIssue: 'invalidCell' }
       }
       if (row.cells.length === body.mapping.length) keys.set(key, (keys.get(key) ?? 0) + 1)
@@ -180,8 +194,8 @@ export class CsvImportController {
     for (const { line, cells, key, keyIssue } of prepared) {
       if (selected && !selected.has(line)) continue
       const fail = (...issues: CsvImportIssue[]) => results.push({ line, status: 'error', issues })
-      const done = (status: CsvImportRowResult['status']) =>
-        results.push({ line, status, issues: [] })
+      const done = (status: CsvImportRowResult['status'], target?: CsvImportTarget) =>
+        results.push({ line, status, issues: [], ...(target ? { target } : {}) })
       if (cells.length !== header.cells.length) {
         fail(issue('columnCount'))
         continue
@@ -217,8 +231,17 @@ export class CsvImportController {
           }
         }
         const operation = existing ? 'update' : 'create'
-        const expected = selected?.get(line)
-        if (apply && expected && expected !== operation) {
+        const selection = selected?.get(line)
+        const expectedTarget = selection?.target
+        const target = existing
+          ? { recordId: existing.id(), version: existing.toJSON().version }
+          : undefined
+        if (
+          apply &&
+          ((selection?.expected && selection.expected !== operation) ||
+            expectedTarget?.recordId !== target?.recordId ||
+            expectedTarget?.version !== target?.version)
+        ) {
           fail(issue('rowChanged'))
           continue
         }
@@ -253,7 +276,8 @@ export class CsvImportController {
             messages.push({ field: path, key, params })
             return key
           }).safeParse(values[path])
-          if (result.success) payload[path] = result.data
+          if (result.success && preservesNumbers(values[path], result.data))
+            payload[path] = result.data
           else issues.push(...(messages.length ? messages : [issue('invalidCell', path)]))
         }
         if (issues.length) {
@@ -273,12 +297,12 @@ export class CsvImportController {
           },
           method: existing ? 'patch' : 'post',
           payload,
-          expectedVersion: existing?.toJSON().version,
+          expectedVersion: apply ? expectedTarget?.version : target?.version,
           meta: { source: 'csv-import' },
         }
         if (!apply) {
           await this.admin.validateAction(request, principal)
-          done(operation)
+          done(operation, target)
           continue
         }
         const result = await this.admin.invoke<RecordActionResponse>(request, principal)
@@ -314,6 +338,33 @@ export class CsvImportController {
   }
 }
 
+/** Compare decimal values by their digits and scale, without floating-point coercion. */
+function decimalForm(raw: string): string | undefined {
+  const parts = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i.exec(raw)
+  if (!parts) return undefined
+  const fraction = parts[3] ?? parts[4] ?? ''
+  const digits = ((parts[2] ?? '') + fraction).replace(/^0+/, '')
+  if (!digits) return '0'
+  const significant = digits.replace(/0+$/, '')
+  const scale = Number(parts[5] ?? 0) - fraction.length + digits.length - significant.length
+  if (!Number.isSafeInteger(scale)) return undefined
+  return `${parts[1] === '-' ? '-' : ''}${significant}e${scale}`
+}
+
+function preservesNumbers(raw: unknown, parsed: unknown): boolean {
+  if (Array.isArray(raw) && Array.isArray(parsed))
+    return (
+      raw.length === parsed.length && raw.every((value, i) => preservesNumbers(value, parsed[i]))
+    )
+  if (typeof parsed !== 'number') return true
+  if (!Number.isFinite(parsed) || (Number.isInteger(parsed) && !Number.isSafeInteger(parsed)))
+    return false
+  if (typeof raw !== 'string') return typeof raw === 'number' && raw === parsed
+  const text = raw.trim()
+  const decimal = /^0[box]/i.test(text) ? BigInt(text).toString() : text
+  return decimalForm(decimal) === decimalForm(String(parsed))
+}
+
 function cellValue(raw: string, property: PropertyJSON): unknown {
   if (property.type === 'boolean' && !property.isArray) {
     if (/^(true|1|yes)$/i.test(raw.trim())) return true
@@ -323,6 +374,12 @@ function cellValue(raw: string, property: PropertyJSON): unknown {
   }
   if (property.isArray || property.type === 'm2m' || property.type === 'json') {
     const value: unknown = raw.trim() ? JSON.parse(raw) : null
+    // Validate the numeric tokens before working with the already-coerced JSON.
+    // Quoted values go through the property's schema below.
+    for (const [token] of raw.matchAll(/"(?:\\[\s\S]|[^"\\])*"|-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi)) {
+      if (!token.startsWith('"') && !preservesNumbers(token, Number(token)))
+        throw new Error('Numeric value loses precision')
+    }
     if ((property.isArray || property.type === 'm2m') && value !== null && !Array.isArray(value)) {
       throw new Error('Expected array')
     }

@@ -31,7 +31,7 @@
  * and `m2mFeature`.
  */
 
-import { appendAfterHook, appendBeforeHook, uuidv7 } from '@modern-admin/core'
+import { appendAfterHook, appendBeforeHook, uuidv7, ValidationError } from '@modern-admin/core'
 import type {
   ActionContext,
   ActionRequest,
@@ -42,6 +42,7 @@ import type {
   ResourceOptions,
 } from '@modern-admin/core'
 import {
+  isMediaLibraryKey,
   PendingUploadsRegistry,
   protectPendingUploadKeys,
   UploadProviderRegistry,
@@ -328,11 +329,26 @@ export function jsonByKeyFeature(options: JsonByKeyFeatureOptions): FeatureFn {
           for (const { sourceProperty, virtuals } of prepared) {
             const value = payload?.[sourceProperty]
             if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+            const previous = actionContext.record?.get(sourceProperty) as
+              Record<string, unknown> | undefined
             for (const { key, virtualPath } of virtuals) {
               const providerId = providerIdByVirtual.get(virtualPath)
               if (!providerId) continue
               const keys = fileKeysFromChildValue((value as Record<string, unknown>)[key])
-              await protectPendingUploadKeys(actionContext.admin, virtualPath, providerId, keys)
+              const previousKeys = fileKeysFromChildValue(previous?.[key])
+              if (keys.some((key) => isMediaLibraryKey(key) && !previousKeys.includes(key))) {
+                const error = {
+                  message: 'mediaLibrary:unavailable',
+                  type: 'mediaLibraryUnavailable',
+                }
+                throw new ValidationError({ [virtualPath]: error }, error)
+              }
+              await protectPendingUploadKeys(
+                actionContext.admin,
+                virtualPath,
+                providerId,
+                keys.filter((key) => !isMediaLibraryKey(key)),
+              )
             }
           }
         })
@@ -361,7 +377,7 @@ export function jsonByKeyFeature(options: JsonByKeyFeatureOptions): FeatureFn {
         for (const { key } of virtuals) {
           const oldKeys = fileKeysFromChildValue((oldObj as Record<string, unknown>)[key])
           for (const k of oldKeys) {
-            if (!newSet.has(k)) {
+            if (!newSet.has(k) && !isMediaLibraryKey(k)) {
               deletions.push(
                 fileProvider.delete(k).catch(() => {
                   // Best-effort: never fail the save because of a stale file.
@@ -404,6 +420,7 @@ export function jsonByKeyFeature(options: JsonByKeyFeatureOptions): FeatureFn {
         if (!fileProvider) continue
         const obj = ctx?.record?.get(sourceProperty)
         for (const k of fileKeysFromJsonObject(obj)) {
+          if (isMediaLibraryKey(k)) continue
           deletions.push(
             fileProvider.delete(k).catch(() => {
               // Non-fatal — the row is already gone.
