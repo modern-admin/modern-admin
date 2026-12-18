@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { Filter, MemoryCacheProvider, ModernAdmin, type ActionRequest } from '@modern-admin/core'
+import {
+  Filter,
+  MemoryCacheProvider,
+  ModernAdmin,
+  RecordConflictError,
+  type ActionRequest,
+} from '@modern-admin/core'
 import { ResourceController } from '../src/resource.controller.js'
 import { FakeDatabase, FakeResource, type FakeTable } from './_helpers/fake-adapter.js'
 
@@ -140,6 +146,21 @@ describe('ResourceController — custom actions', () => {
 })
 
 describe('ResourceController', () => {
+  test('uses the quoted If-Match token and returns HTTP 409 for conflicting writes', async () => {
+    const { admin, controller } = buildController([{ name: 'users', rows: [{ id: '1' }] }])
+    let request: ActionRequest | undefined
+    admin.invoke = async (input) => {
+      request = input
+      throw new RecordConflictError()
+    }
+
+    await expect(
+      controller.edit('users', '1', { name: 'Ada' }, req, '"previous"'),
+    ).rejects.toMatchObject({ status: 409, message: 'record:versionConflict' })
+    expect(request?.expectedVersion).toBe('previous')
+    expect(request?.payload).toEqual({ name: 'Ada' })
+  })
+
   test('list returns paginated records', async () => {
     const { controller } = buildController([
       {

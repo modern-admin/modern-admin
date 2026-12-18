@@ -1,5 +1,7 @@
+import { uuidv7 } from '../utils/uuid.js'
 import type { RollupQuery, RollupRow } from '../analytics/rollup.js'
-import { NotImplementedError } from '../errors'
+import { ForbiddenError, NotImplementedError, ValidationError } from '../errors'
+import type { ResourceTenancy, TenantContext } from '../tenancy.js'
 import type { ResourceDecorator } from '../decorators/resource-decorator.js'
 import { Filter } from '../filter/filter.js'
 import { BaseRecord } from './base-record.js'
@@ -22,6 +24,115 @@ import type {
 export abstract class BaseResource {
   /** @internal — assigned by ResourcesFactory at decoration time. */
   public _decorated: ResourceDecorator | null = null
+  private archived = false
+  protected tenancy?: ResourceTenancy
+
+  supportsRecordLifecycle(_field: string, _kind: 'version' | 'archive'): boolean {
+    return false
+  }
+
+  forRecycleBin(): this {
+    return Object.assign(Object.create(Object.getPrototypeOf(this)), this, {
+      archived: true,
+    }) as this
+  }
+
+  protected archivePredicate() {
+    const field = this._decorated?.options.recycleBin?.field
+    return field ? { field, archived: this.archived } : undefined
+  }
+
+  protected lifecycleData(params: ParamsType, create = false): ParamsType {
+    const version = this._decorated?.options.optimisticLock?.field
+    const deletedAt = this._decorated?.options.recycleBin?.field
+    if (!version && !deletedAt) return params
+    const data = { ...params }
+    if (version) data[version] = uuidv7()
+    if (deletedAt) {
+      delete data[deletedAt]
+      if (create) data[deletedAt] = null
+    }
+    return data
+  }
+
+  protected archiveData(value: Date | null): ParamsType {
+    const field = this._decorated?.options.recycleBin?.field
+    if (!field) throw new NotImplementedError('archive')
+    return { ...this.lifecycleData({}), [field]: value }
+  }
+
+  restore?(id: string): Promise<ParamsType>
+
+  private tenant?: TenantContext
+  private validateTenantReferences?: (params: ParamsType) => Promise<void>
+
+  /** Adapters returning true must enforce owner predicates on every data entry point. */
+  supportsTenantIsolation(_field: string): boolean {
+    return false
+  }
+
+  /** @internal Set when the resource is registered in a tenancy-enabled admin. */
+  configureTenancy(policy: ResourceTenancy): void {
+    this.tenancy = Object.freeze(policy)
+  }
+
+  /** Bind a registered adapter to the verified organization for one invocation. */
+  forTenant(
+    tenant: TenantContext,
+    validateTenantReferences?: (params: ParamsType) => Promise<void>,
+  ): this {
+    if (this.tenancy?.mode !== 'tenant') return this
+    if (this.tenant && this.tenant.tenantId !== tenant.tenantId) throw new ForbiddenError()
+    return Object.assign(Object.create(Object.getPrototypeOf(this)), this, {
+      tenant,
+      validateTenantReferences,
+    }) as this
+  }
+
+  get tenantContext(): TenantContext | undefined {
+    return this.tenant
+  }
+
+  protected ownerPredicate(): { field: string; tenantId: string } | undefined {
+    if (this.tenancy?.mode !== 'tenant') return undefined
+    if (!this.tenant) throw new ForbiddenError()
+    return { field: this.tenancy.field, tenantId: this.tenant.tenantId }
+  }
+
+  protected async tenantWrite(params: ParamsType, create = false): Promise<ParamsType> {
+    this.assertMutationAllowed()
+    const owner = this.ownerPredicate()
+    if (!owner) return params
+    this.rejectOwnerInput(params)
+    await this.validateTenantReferences?.(params)
+    return create ? { ...params, [owner.field]: owner.tenantId } : params
+  }
+
+  protected assertMutationAllowed(): void {
+    if (this.tenancy?.mode === 'sharedReadOnly') throw new ForbiddenError()
+    this.ownerPredicate()
+  }
+
+  /** @internal The owner is server-assigned and immutable, including in transformed payloads. */
+  rejectOwnerInput(params: ParamsType): void {
+    const owner = this.ownerPredicate()
+    if (
+      owner &&
+      Object.keys(params).some((path) => path === owner.field || path.startsWith(owner.field + '.'))
+    ) {
+      throw new ValidationError({
+        [owner.field]: { type: 'invalid', message: 'Organization is assigned by the server' },
+      })
+    }
+  }
+
+  /** @internal Preserve BaseRecord.save() for an already hydrated record. */
+  recordSaveParams(params: ParamsType): ParamsType {
+    const owner = this.ownerPredicate()
+    if (!owner || params[owner.field] !== owner.tenantId) return params
+    const { [owner.field]: _, ...writable } = params
+    return writable
+  }
 
   /**
    * Adapters may override to filter raw resources they don't support. Used by
@@ -61,6 +172,8 @@ export abstract class BaseResource {
   abstract create(params: ParamsType): Promise<ParamsType>
 
   abstract update(id: string, params: ParamsType): Promise<ParamsType>
+  /** Atomically apply a patch only if the stored values still match the supplied scalar fields. */
+  updateIf?(id: string, params: ParamsType, expected: ParamsType): Promise<ParamsType | null>
 
   abstract delete(id: string): Promise<void>
 
@@ -204,7 +317,11 @@ export abstract class BaseResource {
    * efficiently; the dashboard UI degrades gracefully when the method is
    * missing or rejects with `NotImplementedError`.
    */
-  async aggregateTimeSeries(_filter: Filter, _query: TimeSeriesQuery): Promise<TimeSeriesResult> {
+  async aggregateTimeSeries(
+    _filter: Filter,
+    _query: TimeSeriesQuery,
+    _accessFilter?: Filter,
+  ): Promise<TimeSeriesResult> {
     throw new NotImplementedError(`${this.constructor.name}#aggregateTimeSeries`)
   }
 

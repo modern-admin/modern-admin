@@ -225,6 +225,10 @@ bunx @modern-admin/create setup-ui   # create and connect a custom UI bundle
 
 Full documentation lives at **<https://docs.modernadminpro.com/docs/getting-started>**.
 
+- [Record versions and recycle bin](docs/record-lifecycle.md)
+- [CLI developer commands](packages/create/README.md#developer-commands)
+- [Adapter contract tests](packages/core/README.md#adapter-contract-tests)
+
 ## Development conventions
 
 - Validation is Zod everywhere — option schemas, DTOs, form resolvers.

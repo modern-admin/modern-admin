@@ -1,3 +1,4 @@
+import type { ResourcePresentation } from '@modern-admin/core'
 // Routing engine compat layer over @tanstack/react-router with `createBrowserHistory()`.
 //
 // Why browser history? Clean, standard path-based URLs (`/resources/:id?page=2`).
@@ -38,6 +39,9 @@ export interface ListQueryState {
   perPage?: number
   sortBy?: string
   direction?: 'asc' | 'desc'
+  presentation?: ResourcePresentation
+  /** Calendar month in YYYY-MM. */
+  month?: string
   /** Per-column filter values keyed by property path. */
   filters?: FilterMap
 }
@@ -48,11 +52,14 @@ export interface ShowQueryState {
   related?: Record<string, ListQueryState>
 }
 
+export type ActivityTab = 'notifications' | 'jobs' | 'alerts'
+
 export type Route =
-  | { name: 'home' }
+  | { name: 'home'; groupId?: string }
   | { name: 'audit-log' }
   | { name: 'cache' }
-  | { name: 'list'; resourceId: string; query?: ListQueryState }
+  | { name: 'activity'; tab?: ActivityTab; jobId?: string }
+  | { name: 'list'; resourceId: string; query?: ListQueryState; viewId?: string }
   | { name: 'show'; resourceId: string; recordId: string; query?: ShowQueryState }
   | { name: 'edit'; resourceId: string; recordId: string }
   | { name: 'new'; resourceId: string }
@@ -94,6 +101,12 @@ const parseListQuery = (search: string): ListQueryState | undefined => {
   }
   const sortBy = params.get('sortBy')
   if (sortBy) out.sortBy = sortBy
+  const presentation = params.get('presentation')
+  if (presentation === 'table' || presentation === 'kanban' || presentation === 'calendar') {
+    out.presentation = presentation
+  }
+  const month = params.get('month')
+  if (month && /^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month)) out.month = month
   const direction = params.get('direction')
   if (direction === 'asc' || direction === 'desc') out.direction = direction
   const filters = parseFilterQuery(params)
@@ -108,6 +121,8 @@ const buildListQuery = (q: ListQueryState | undefined, defaultPerPage = 20): str
   if (q.perPage != null && q.perPage !== defaultPerPage) params.set('perPage', String(q.perPage))
   if (q.sortBy) params.set('sortBy', q.sortBy)
   if (q.direction) params.set('direction', q.direction)
+  if (q.presentation) params.set('presentation', q.presentation)
+  if (q.month) params.set('month', q.month)
   if (q.filters) appendFilterQuery(params, q.filters)
   const s = params.toString()
   return s ? `?${s}` : ''
@@ -167,9 +182,22 @@ const parseRecordIds = (search: string): string[] | undefined => {
  *  time (via `useRoute`) and outside the React tree if ever needed. */
 export const parseLocation = (pathname: string, searchStr: string): Route => {
   const parts = pathname.split('/').filter(Boolean)
-  if (parts.length === 0) return { name: 'home' }
+  if (parts.length === 0) {
+    const groupId = new URLSearchParams(searchStr).get('group')
+    return groupId ? { name: 'home', groupId } : { name: 'home' }
+  }
   if (parts[0] === 'audit-log') return { name: 'audit-log' }
   if (parts[0] === 'cache') return { name: 'cache' }
+  if (parts[0] === 'activity') {
+    const params = new URLSearchParams(searchStr)
+    const tab = params.get('tab')
+    const jobId = params.get('job')
+    return {
+      name: 'activity',
+      ...(tab === 'jobs' || tab === 'alerts' ? { tab } : {}),
+      ...(tab === 'jobs' && jobId ? { jobId } : {}),
+    }
+  }
   if (parts[0] === 'settings') {
     const section = parts[1] ? decodeURIComponent(parts[1]) : undefined
     return section ? { name: 'settings', section } : { name: 'settings' }
@@ -213,6 +241,16 @@ export const parseLocation = (pathname: string, searchStr: string): Route => {
       }
     }
     const query = parseListQuery(searchStr)
+    const params = new URLSearchParams(searchStr)
+    const viewId = params.get('view')
+    if (viewId) {
+      return {
+        name: 'list',
+        resourceId,
+        viewId,
+        ...(params.has('draft') ? { query: query ?? {} } : {}),
+      }
+    }
     return query ? { name: 'list', resourceId, query } : { name: 'list', resourceId }
   }
   return { name: 'home' }
@@ -223,13 +261,26 @@ export const parseLocation = (pathname: string, searchStr: string): Route => {
 export const buildHref = (route: Route): string => {
   switch (route.name) {
     case 'home':
-      return '/'
+      return route.groupId ? `/?${new URLSearchParams({ group: route.groupId })}` : '/'
     case 'audit-log':
       return '/audit-log'
     case 'cache':
       return '/cache'
-    case 'list':
-      return `/resources/${encodeURIComponent(route.resourceId)}${buildListQuery(route.query)}`
+    case 'activity': {
+      const params = new URLSearchParams()
+      if (route.tab && route.tab !== 'notifications') params.set('tab', route.tab)
+      if (route.tab === 'jobs' && route.jobId) params.set('job', route.jobId)
+      return params.size ? `/activity?${params}` : '/activity'
+    }
+    case 'list': {
+      const base = `/resources/${encodeURIComponent(route.resourceId)}`
+      const search = buildListQuery(route.query)
+      if (!route.viewId) return base + search
+      const params = new URLSearchParams(search)
+      params.set('view', route.viewId)
+      if (route.query) params.set('draft', '1')
+      return `${base}?${params}`
+    }
     case 'show':
       return `/resources/${encodeURIComponent(route.resourceId)}/${encodeURIComponent(route.recordId)}${buildShowQuery(route.query)}`
     case 'edit':

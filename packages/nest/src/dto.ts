@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { calendarWindowZ } from '@modern-admin/core'
 
 // Wire-level DTOs validated with Zod at the controller boundary. Each shape
 // translates to OpenAPI through nestjs-zod (or equivalent) — but for now we
@@ -11,6 +12,8 @@ export const listQueryZ = z
     perPage: z.coerce.number().int().min(1).max(200).default(20),
     sortBy: z.string().optional(),
     direction: z.enum(['asc', 'desc']).optional(),
+    presentation: z.enum(['kanban', 'calendar']).optional(),
+    calendarWindow: calendarWindowZ.optional(),
     filters: z.record(z.string(), z.unknown()).optional(),
   })
   .passthrough()

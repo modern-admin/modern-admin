@@ -17,6 +17,7 @@ import { useServer } from 'graphql-ws/use/ws'
 import type { Disposable } from 'graphql-ws'
 import {
   MODERN_ADMIN,
+  ForbiddenError,
   type CurrentAdmin,
   type IRealtimeBus,
   type ModernAdmin,
@@ -92,12 +93,38 @@ export class GraphqlSubscriptionServer implements OnApplicationBootstrap, OnAppl
             ? await this.admin.auth.getCurrentUser(extra.request)
             : null
           if (!currentAdmin) return false
-          extra.currentAdmin = currentAdmin
-          return true
+          if (!this.admin.options.tenancy) {
+            extra.currentAdmin = currentAdmin
+            return true
+          }
+          if (currentAdmin.apiKey != null) return false
+          const supplied = ctx.connectionParams?.tenantId
+          const requested =
+            typeof supplied === 'string' ? supplied : supplied === undefined ? undefined : ''
+          try {
+            extra.currentAdmin = await this.admin.resolveTenantPrincipal(currentAdmin, requested)
+            return true
+          } catch {
+            return false
+          }
         },
         context: (ctx) => {
-          const { currentAdmin } = ctx.extra as unknown as ConnectionExtra
-          return createContext(this.admin, currentAdmin, this.bus ?? undefined)
+          const { currentAdmin, request } = ctx.extra as unknown as ConnectionExtra
+          const bus = this.bus ?? undefined
+          if (!this.admin.options.tenancy) return createContext(this.admin, currentAdmin, bus)
+          // graphql-ws can run new queries and mutations long after the handshake.
+          const tenant = this.admin.tenantContext(currentAdmin)
+          if (!tenant || !request) throw new ForbiddenError()
+          const refreshPrincipal = async () => {
+            const identity = await this.admin.auth.getCurrentUser(request)
+            if (!identity || identity.id !== currentAdmin?.id || identity.apiKey != null)
+              throw new ForbiddenError()
+            return this.admin.resolveTenantPrincipal(identity, tenant.tenantId)
+          }
+          return refreshPrincipal().then((principal) => ({
+            ...createContext(this.admin, principal, bus),
+            refreshPrincipal,
+          }))
         },
       },
       wsServer,

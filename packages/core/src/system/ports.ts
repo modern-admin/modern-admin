@@ -52,6 +52,7 @@ export interface ILogStore {
 /** Optional history-style log readback (not all stores support it). */
 export interface IQueryableLogStore extends ILogStore {
   list(filter?: {
+    tenantId?: string
     resourceId?: string
     recordId?: string
     userId?: string
@@ -79,6 +80,7 @@ export interface IQueryableLogStore extends ILogStore {
 // ─── Webhooks ─────────────────────────────────────────────────────────────
 
 export interface IWebhookStore {
+  forTenant?(tenantId: string): IWebhookStore
   list(): Promise<Webhook[]>
   get(id: string): Promise<Webhook | null>
   create(input: WebhookInput): Promise<Webhook>

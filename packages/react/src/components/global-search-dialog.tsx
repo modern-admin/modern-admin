@@ -21,7 +21,8 @@ import {
   Spinner,
 } from '@modern-admin/ui'
 import { AlertTriangle, ArrowRight, Clock, X } from 'lucide-react'
-import { useGlobalSearch } from '../hooks.js'
+import { useCurrentUser, useGlobalSearch } from '../hooks.js'
+import { useAdminClient } from '../provider.js'
 import { useI18n } from '../i18n.js'
 import { useNavigate } from '../router.js'
 
@@ -35,10 +36,10 @@ export interface GlobalSearchDialogProps {
   onOpenChange(open: boolean): void
 }
 
-const readRecent = (): string[] => {
+const readRecent = (key: string): string[] => {
   if (typeof window === 'undefined') return []
   try {
-    const raw = window.localStorage.getItem(RECENT_STORAGE_KEY)
+    const raw = window.localStorage.getItem(key)
     if (!raw) return []
     const parsed = JSON.parse(raw) as unknown
     if (!Array.isArray(parsed)) return []
@@ -48,10 +49,10 @@ const readRecent = (): string[] => {
   }
 }
 
-const writeRecent = (entries: string[]): void => {
+const writeRecent = (key: string, entries: string[]): void => {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(entries.slice(0, RECENT_MAX)))
+    window.localStorage.setItem(key, JSON.stringify(entries.slice(0, RECENT_MAX)))
   } catch {
     /* quota exceeded — recent list is best-effort */
   }
@@ -92,9 +93,14 @@ export function GlobalSearchDialog({
 }: GlobalSearchDialogProps): React.ReactElement {
   const { t } = useI18n()
   const navigate = useNavigate()
+  const { user, organizationId } = useCurrentUser()
+  const { apiBaseUrl } = useAdminClient()
+  const storageKey = organizationId
+    ? `${RECENT_STORAGE_KEY}:${JSON.stringify([apiBaseUrl ?? '', user?.id, organizationId])}`
+    : RECENT_STORAGE_KEY
   const [query, setQuery] = React.useState('')
   const [debounced, setDebounced] = React.useState('')
-  const [recent, setRecent] = React.useState<string[]>(() => readRecent())
+  const [recent, setRecent] = React.useState<string[]>(() => readRecent(storageKey))
 
   // Reset query each time the dialog opens so it starts empty, and rehydrate
   // the recent list (other tabs may have appended entries while we were idle).
@@ -102,9 +108,9 @@ export function GlobalSearchDialog({
     if (open) {
       setQuery('')
       setDebounced('')
-      setRecent(readRecent())
+      setRecent(readRecent(storageKey))
     }
-  }, [open])
+  }, [open, storageKey])
 
   React.useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query.trim()), DEBOUNCE_MS)
@@ -116,14 +122,17 @@ export function GlobalSearchDialog({
   // Capture the most recent successful query so it's available for the
   // "recent" list. We only persist on user-driven navigation (not every
   // keystroke) to keep the list signal-to-noise high.
-  const persistRecent = React.useCallback((value: string): void => {
-    if (!value) return
-    setRecent((prev) => {
-      const next = [value, ...prev.filter((q) => q !== value)].slice(0, RECENT_MAX)
-      writeRecent(next)
-      return next
-    })
-  }, [])
+  const persistRecent = React.useCallback(
+    (value: string): void => {
+      if (!value) return
+      setRecent((prev) => {
+        const next = [value, ...prev.filter((q) => q !== value)].slice(0, RECENT_MAX)
+        writeRecent(storageKey, next)
+        return next
+      })
+    },
+    [storageKey],
+  )
 
   const groups = data?.groups ?? []
   const hasQuery = debounced.length > 0
@@ -154,8 +163,8 @@ export function GlobalSearchDialog({
 
   const handleClearRecent = React.useCallback((): void => {
     setRecent([])
-    writeRecent([])
-  }, [])
+    writeRecent(storageKey, [])
+  }, [storageKey])
 
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange} labels={{ close: t('common:close') }}>

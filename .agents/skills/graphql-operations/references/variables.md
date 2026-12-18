@@ -47,9 +47,9 @@ Variables are passed as a separate JSON object:
 const { data } = await client.query({
   query: GET_USER,
   variables: {
-    id: "user_123",
+    id: 'user_123',
   },
-});
+})
 ```
 
 ### Multiple Variables
@@ -81,13 +81,7 @@ query SearchPosts($query: String!, $status: PostStatus, $first: Int!, $after: St
 ### Scalar Types
 
 ```graphql
-query Example(
-  $id: ID!
-  $name: String!
-  $count: Int!
-  $price: Float!
-  $active: Boolean!
-) {
+query Example($id: ID!, $name: String!, $count: Int!, $price: Float!, $active: Boolean!) {
   # ...
 }
 ```
@@ -95,11 +89,7 @@ query Example(
 ### Custom Scalar Types
 
 ```graphql
-query Example(
-  $date: DateTime!
-  $email: Email!
-  $url: URL!
-) {
+query Example($date: DateTime!, $email: Email!, $url: URL!) {
   # ...
 }
 ```
@@ -162,10 +152,10 @@ mutation CreatePost($input: CreatePostInput!) {
 
 ```graphql
 query Example(
-  $required: String!     # Must be provided, cannot be null
-  $optional: String      # Can be omitted or null
-  $requiredList: [String!]!  # List required, items required
-  $optionalList: [String]    # List optional, items optional
+  $required: String! # Must be provided, cannot be null
+  $optional: String # Can be omitted or null
+  $requiredList: [String!]! # List required, items required
+  $optionalList: [String] # List optional, items optional
 ) {
   # ...
 }
@@ -370,12 +360,7 @@ query SearchPosts(
   $publishedAfter: DateTime
   $maxResults: Int = 20
 ) {
-  searchPosts(
-    query: $searchQuery
-    author: $authorId
-    after: $publishedAfter
-    first: $maxResults
-  ) {
+  searchPosts(query: $searchQuery, author: $authorId, after: $publishedAfter, first: $maxResults) {
     # ...
   }
 }
@@ -396,14 +381,14 @@ const variables = {
     content: formData.content,
     tags: formData.tags,
   },
-};
+}
 
 // Less clear: Flat variables
 const variables = {
   title: formData.title,
   content: formData.content,
   tags: formData.tags,
-};
+}
 ```
 
 ### Validate Variables Client-Side
@@ -412,16 +397,16 @@ const variables = {
 function createPost(input: CreatePostInput) {
   // Validate before sending
   if (!input.title?.trim()) {
-    throw new Error("Title is required");
+    throw new Error('Title is required')
   }
   if (input.title.length > 200) {
-    throw new Error("Title too long");
+    throw new Error('Title too long')
   }
 
   return client.mutate({
     mutation: CREATE_POST,
     variables: { input },
-  });
+  })
 }
 ```
 
@@ -430,11 +415,11 @@ function createPost(input: CreatePostInput) {
 ```typescript
 // Generated types from schema
 interface GetUserQueryVariables {
-  id: string;
+  id: string
 }
 
 // Use with Apollo Client
 const { data } = useQuery<GetUserQuery, GetUserQueryVariables>(GET_USER, {
   variables: { id: userId }, // Type-checked
-});
+})
 ```

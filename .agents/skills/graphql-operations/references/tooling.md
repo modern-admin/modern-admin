@@ -27,19 +27,19 @@ Create `codegen.ts`:
 
 ```typescript
 // codegen.ts
-import { CodegenConfig } from "@graphql-codegen/cli";
+import { CodegenConfig } from '@graphql-codegen/cli'
 
 const config: CodegenConfig = {
   overwrite: true,
-  schema: "<URL_OF_YOUR_GRAPHQL_API>",
+  schema: '<URL_OF_YOUR_GRAPHQL_API>',
   // This assumes that all your source files are in a top-level `src/` directory - you might need to adjust this to your file structure
-  documents: ["src/**/*.{ts,tsx}"],
+  documents: ['src/**/*.{ts,tsx}'],
   // Don't exit with non-zero status when there are no documents
   ignoreNoDocuments: true,
   generates: {
     // Use a path that works the best for the structure of your application
-    "./src/types/__generated__/graphql.ts": {
-      plugins: ["typescript", "typescript-operations", "typed-document-node"],
+    './src/types/__generated__/graphql.ts': {
+      plugins: ['typescript', 'typescript-operations', 'typed-document-node'],
       config: {
         avoidOptionals: {
           // Use `null` for nullable fields instead of optionals
@@ -48,7 +48,7 @@ const config: CodegenConfig = {
           inputValue: false,
         },
         // Use `unknown` instead of `any` for unconfigured scalars
-        defaultScalarType: "unknown",
+        defaultScalarType: 'unknown',
         // Apollo Client always includes `__typename` fields
         nonOptionalTypename: true,
         // Apollo Client doesn't add the `__typename` field to root types so
@@ -57,9 +57,9 @@ const config: CodegenConfig = {
       },
     },
   },
-};
+}
 
-export default config;
+export default config
 ```
 
 ### Run Generation
@@ -94,22 +94,22 @@ const GET_USER = gql`
       name
     }
   }
-`;
+`
 
 // Manually typed
 interface GetUserData {
   user: {
-    id: string;
-    name: string;
-  } | null;
+    id: string
+    name: string
+  } | null
 }
 
-const { data } = useQuery<GetUserData>(GET_USER, { variables: { id } });
+const { data } = useQuery<GetUserData>(GET_USER, { variables: { id } })
 
 // After: Generated types
-import { useGetUserQuery } from "./generated/graphql";
+import { useGetUserQuery } from './generated/graphql'
 
-const { data } = useGetUserQuery({ variables: { id } });
+const { data } = useGetUserQuery({ variables: { id } })
 // data.user is fully typed!
 ```
 
@@ -119,22 +119,22 @@ Generate types next to operations:
 
 ```typescript
 const config: CodegenConfig = {
-  schema: "http://localhost:4000/graphql",
-  documents: ["src/**/*.graphql"],
+  schema: 'http://localhost:4000/graphql',
+  documents: ['src/**/*.graphql'],
   generates: {
-    "src/": {
-      preset: "near-operation-file",
+    'src/': {
+      preset: 'near-operation-file',
       presetConfig: {
-        extension: ".generated.ts",
-        baseTypesPath: "generated/graphql.ts",
+        extension: '.generated.ts',
+        baseTypesPath: 'generated/graphql.ts',
       },
-      plugins: ["typescript-operations", "typescript-react-apollo"],
+      plugins: ['typescript-operations', 'typescript-react-apollo'],
     },
-    "src/generated/graphql.ts": {
-      plugins: ["typescript"],
+    'src/generated/graphql.ts': {
+      plugins: ['typescript'],
     },
   },
-};
+}
 ```
 
 Results in:
@@ -157,14 +157,14 @@ src/
 //   avatarUrl
 // }
 
-import { UserAvatarFragment } from "./UserAvatar.generated";
+import { UserAvatarFragment } from './UserAvatar.generated'
 
 interface UserAvatarProps {
-  user: UserAvatarFragment;
+  user: UserAvatarFragment
 }
 
 export function UserAvatar({ user }: UserAvatarProps) {
-  return <img src={user.avatarUrl} alt={user.name} />;
+  return <img src={user.avatarUrl} alt={user.name} />
 }
 ```
 
@@ -180,36 +180,36 @@ npm install -D @graphql-eslint/eslint-plugin
 
 ```javascript
 // eslint.config.js (flat config)
-import graphqlPlugin from "@graphql-eslint/eslint-plugin";
+import graphqlPlugin from '@graphql-eslint/eslint-plugin'
 
 export default [
   {
-    files: ["**/*.graphql"],
+    files: ['**/*.graphql'],
     languageOptions: {
       parser: graphqlPlugin.parser,
     },
     plugins: {
-      "@graphql-eslint": graphqlPlugin,
+      '@graphql-eslint': graphqlPlugin,
     },
     rules: {
-      "@graphql-eslint/known-type-names": "error",
-      "@graphql-eslint/no-anonymous-operations": "error",
-      "@graphql-eslint/no-duplicate-fields": "error",
-      "@graphql-eslint/naming-convention": [
-        "error",
+      '@graphql-eslint/known-type-names': 'error',
+      '@graphql-eslint/no-anonymous-operations': 'error',
+      '@graphql-eslint/no-duplicate-fields': 'error',
+      '@graphql-eslint/naming-convention': [
+        'error',
         {
           OperationDefinition: {
-            style: "PascalCase",
-            forbiddenPrefixes: ["Query", "Mutation", "Subscription"],
+            style: 'PascalCase',
+            forbiddenPrefixes: ['Query', 'Mutation', 'Subscription'],
           },
           FragmentDefinition: {
-            style: "PascalCase",
+            style: 'PascalCase',
           },
         },
       ],
     },
   },
-];
+]
 ```
 
 ### Recommended Rules
@@ -268,8 +268,8 @@ Provide schema for advanced validation:
 Configuration (`.graphqlrc.yml`):
 
 ```yaml
-schema: "http://localhost:4000/graphql"
-documents: "src/**/*.{graphql,ts,tsx}"
+schema: 'http://localhost:4000/graphql'
+documents: 'src/**/*.{graphql,ts,tsx}'
 ```
 
 **Apollo GraphQL** (Apollo)
@@ -307,8 +307,8 @@ Common configuration file names:
 
 ```yaml
 # .graphqlrc.yml
-schema: "http://localhost:4000/graphql"
-documents: "src/**/*.graphql"
+schema: 'http://localhost:4000/graphql'
+documents: 'src/**/*.graphql'
 extensions:
   codegen:
     generates:
@@ -383,15 +383,15 @@ Generate persisted queries for production:
 // codegen.ts
 const config: CodegenConfig = {
   generates: {
-    "./persisted-queries.json": {
-      plugins: ["graphql-codegen-persisted-query-ids"],
+    './persisted-queries.json': {
+      plugins: ['graphql-codegen-persisted-query-ids'],
       config: {
-        output: "client",
-        algorithm: "sha256",
+        output: 'client',
+        algorithm: 'sha256',
       },
     },
   },
-};
+}
 ```
 
 Output:

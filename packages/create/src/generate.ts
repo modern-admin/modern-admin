@@ -62,7 +62,7 @@ const fileExists = async (path: string): Promise<boolean> => {
   }
 }
 
-const detectOrm = async (cwd: string): Promise<Orm> => {
+export const detectOrm = async (cwd: string): Promise<Orm> => {
   if (await fileExists(join(cwd, 'prisma/schema.prisma'))) return 'prisma'
   for (const candidate of ['drizzle.config.ts', 'drizzle.config.js', 'drizzle.config.mjs']) {
     if (await fileExists(join(cwd, candidate))) return 'drizzle'
@@ -204,7 +204,7 @@ export * from '@modern-admin/system-drizzle/pg'
 
 const here = (): string => dirname(fileURLToPath(import.meta.url))
 
-const loadCanonicalPrisma = async (): Promise<string> => {
+export const loadCanonicalPrisma = async (): Promise<string> => {
   // Resolved relative to this CLI's installed location. Both the workspace
   // dev layout (packages/create/dist|src → packages/system-prisma/…) and a
   // published install (node_modules/@modern-admin/create/dist →

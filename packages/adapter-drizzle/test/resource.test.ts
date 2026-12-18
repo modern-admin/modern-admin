@@ -34,6 +34,20 @@ describe('DrizzleResource construction', () => {
     expect(resource.property('author_email')!.referenceFields()).toEqual(['email_address'])
   })
 
+  it('requires the physical owner path used by writes and redaction', () => {
+    const table = pgTable('tenanted', {
+      id: text('id').primaryKey(),
+      organizationId: text('organization_id').notNull(),
+    })
+    const resource = new DrizzleResource({
+      client: createFakeClient(),
+      table,
+      tableKey: 'tenanted',
+    })
+    expect(resource.supportsTenantIsolation('organizationId')).toBeFalse()
+    expect(resource.supportsTenantIsolation('organization_id')).toBeTrue()
+  })
+
   it('exposes id, databaseName, databaseType', () => {
     const { resource } = makeResource()
     expect(resource.id()).toBe('users')

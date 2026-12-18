@@ -56,7 +56,7 @@ const cacheProvider = process.env.REDIS_URL
       // Resolve admin permissions against `ma_role` rows. Seed at least
       // one role (id = `'admin'`, permissions = `{ "*": ["*"] }`) before
       // the first login.
-      rolesResourceId: 'roles',
+      rolesResourceId: 'MaRole',
       configStore: system.configStore,
       analyticsRollupStore: system.analyticsRollupStore,
       historyStore: system.historyStore,

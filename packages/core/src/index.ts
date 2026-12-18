@@ -24,6 +24,9 @@ const FALLBACK_VERSION = '0.16.1'
 export const VERSION: string =
   typeof __MODERN_ADMIN_VERSION__ === 'string' ? __MODERN_ADMIN_VERSION__ : FALLBACK_VERSION
 
+export type { TenantContext, TenantMembership, TenantOptions, ResourceTenancy } from './tenancy.js'
+export { requestedTenant, tenantHeader, tenantStorageKey } from './tenancy.js'
+
 // Adapters
 export {
   BaseDatabase,
@@ -380,3 +383,28 @@ export {
   type ArrayMergeStrategy,
   type ArrayMergeStrategies,
 } from './utils/merge-options.js'
+export * from './saved-view.js'
+export { canAccessRelationPath, resolveRelationPath } from './filter/relation-path.js'
+
+export {
+  buildPropertySchema,
+  buildValidationSchema,
+  defaultValueFor,
+  type FormValuesGetter,
+  type Translator,
+} from './validation.js'
+export { evaluateShowWhen } from './show-when.js'
+export * from './data-transfer.js'
+
+export * from './bulk-edit.js'
+export * from './operations.js'
+
+export { RecordConflictError } from './errors/record-conflict.js'
+
+export * from './resource-views.js'
+
+export {
+  adapterContractTests,
+  type AdapterContractCheck,
+  type AdapterContractFixture,
+} from './adapters/contract-tests.js'

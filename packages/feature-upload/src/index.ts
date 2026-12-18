@@ -25,3 +25,9 @@ export type {
   UploadFeatureOptions,
   UploadPropertyConfig,
 } from './types.js'
+
+export {
+  SharedPendingUploads,
+  configurePendingUploads,
+  protectPendingUploadKeys,
+} from './shared-pending-uploads.js'

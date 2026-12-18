@@ -52,3 +52,34 @@ Setup guides, command options, and custom-component examples live in the
 ## License
 
 [MIT](https://github.com/modern-admin/modern-admin/blob/main/LICENSE) © Modern Admin
+
+## Developer commands
+
+```sh
+bunx @modern-admin/create doctor --json
+bunx @modern-admin/create doctor --config ./src/doctor.ts --role viewer
+bunx @modern-admin/create generate resource review-task
+bunx @modern-admin/create generate feature review-task
+bunx @modern-admin/create generate action review-task
+bunx @modern-admin/create upgrade
+bunx @modern-admin/create upgrade --write
+```
+
+The optional diagnostics module exports the initialized `admin` instance and
+the `options` passed to `ModernAdminModule.forRoot`. The CLI imports that module
+when requested. Use a diagnostics entry point without a listener or scheduled
+jobs. With `--role`, the CLI also looks up that role's matrix. An error produces
+a nonzero exit code. The static checks compare Prisma system fields and
+the Better Auth account identity constraint, or look for the Drizzle system
+schema export. The runtime checks inspect resource registration and store
+wiring. Apply and verify database migrations through your project tooling.
+
+Generators accept `--cwd` and `--dry-run` and skip overwriting existing files.
+Call the resource factory with your adapter source, add the feature to a resource's
+`features` list, or map the generated action into `ResourceOptions.actions`.
+
+Upgrade plans use the package versions bundled with the running CLI release.
+`--write` updates matching dependency declarations and runs Bun install with
+lifecycle scripts disabled. Workspace references and unrelated packages are
+preserved. Review the release notes and apply any required schema migrations
+through the host project.

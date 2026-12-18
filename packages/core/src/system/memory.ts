@@ -52,6 +52,7 @@ export class MemoryLogStore implements IQueryableLogStore {
   }
   async list(filter: Parameters<IQueryableLogStore['list']>[0] = {}): Promise<ActionLogEntry[]> {
     let result = this.entries.slice()
+    if (filter.tenantId) result = result.filter((e) => e.tenantId === filter.tenantId)
     if (filter.resourceId) result = result.filter((e) => e.resourceId === filter.resourceId)
     if (filter.recordId) result = result.filter((e) => e.recordId === filter.recordId)
     if (filter.userId) result = result.filter((e) => e.userId === filter.userId)
@@ -144,6 +145,17 @@ export class ConsoleLogStore implements ILogStore {
 export class MemoryWebhookStore implements IWebhookStore {
   public readonly webhooks: Webhook[] = []
   public readonly deliveries: WebhookDelivery[] = []
+  private tenants?: Map<string, MemoryWebhookStore>
+
+  forTenant(tenantId: string): IWebhookStore {
+    this.tenants ??= new Map()
+    let store = this.tenants.get(tenantId)
+    if (!store) {
+      store = new MemoryWebhookStore()
+      this.tenants.set(tenantId, store)
+    }
+    return store
+  }
 
   async list(): Promise<Webhook[]> {
     return this.webhooks.slice()

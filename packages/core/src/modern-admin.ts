@@ -1,6 +1,7 @@
+import { RecordConflictError } from './errors/record-conflict.js'
 import { AnalyticsService } from './analytics/service.js'
 import type { IAnalyticsRollupStore } from './analytics/rollup.js'
-import { type BaseResource, type ParamsType, type RecordJSON } from './adapters'
+import { type BaseResource, type BaseRecord, type ParamsType, type RecordJSON } from './adapters'
 import {
   BUILT_IN_ACTIONS,
   CacheRuntime,
@@ -9,6 +10,7 @@ import {
   recordTag,
   recordsTag,
   rolePermissionsTag,
+  stableCacheStringify,
   type Action,
   type ActionContext,
   type ActionRequest,
@@ -25,8 +27,17 @@ import {
   type GlobalPlugin,
   type ResourceWithOptions,
 } from './factories/resources-factory.js'
-import { ResourceNotFoundError, ActionNotFoundError, ForbiddenError } from './errors'
+import {
+  ResourceNotFoundError,
+  RecordNotFoundError,
+  ValidationError,
+  ActionNotFoundError,
+  ForbiddenError,
+} from './errors'
+import { TenantResolver, type TenantContext, type TenantOptions } from './tenancy.js'
 import { flatten, unflatten } from './utils/flat.js'
+import { uuidv7 } from './utils/uuid.js'
+import type { ILogStore } from './system/ports.js'
 
 export interface RegisterResourcesArgs {
   databases?: unknown[]
@@ -55,7 +66,21 @@ import {
 import { setActiveFeatureFlags } from './feature-flags.js'
 import { bindRelationFilterScope } from './filter/resolve-relations.js'
 
+const sharedReadActions = new Set(['list', 'show', 'search', 'values'])
+
+const actionTarget = (request: ActionRequest): string =>
+  JSON.stringify([
+    request.method,
+    request.params.resourceId,
+    request.params.action,
+    request.params.recordId,
+    request.params.recordIds,
+  ])
+
 export interface ModernAdminOptions {
+  tenancy?: TenantOptions
+  /** Optional audit sink for mutations in organization mode. */
+  logStore?: ILogStore
   databases?: unknown[]
   resources?: Array<unknown | ResourceWithOptions>
   adapters?: Adapter[]
@@ -73,6 +98,12 @@ export interface ModernAdminOptions {
   analyticsRollupStore?: IAnalyticsRollupStore
   /** Tenant principals the background worker may precompute for scoped resources. */
   analyticsPrincipals?: (resource: string) => CurrentAdmin[] | Promise<CurrentAdmin[]>
+  /** Trusted work list for tenant rollups. Each identity is re-authorized before use. */
+  analyticsTenantPrincipals?: (
+    resource: string,
+  ) =>
+    | Array<{ principal: CurrentAdmin; tenantId: string }>
+    | Promise<Array<{ principal: CurrentAdmin; tenantId: string }>>
   /** Framework logger. Defaults to a console-backed implementation. */
   logger?: ILogger
   /** Failure-isolation, jitter, and retry tuning for the shared cache facade. */
@@ -166,6 +197,12 @@ export interface AdminFeatures {
   realtime: boolean
   /** Cache diagnostics page + operator invalidation endpoint. */
   cache: boolean
+  savedViews?: boolean
+  csvImportResources?: string[]
+  backgroundExport?: boolean
+  bulkEditResources?: string[]
+  activity?: boolean
+  analyticsAlerts?: boolean
 }
 
 const ALL_FEATURES_OFF: AdminFeatures = {
@@ -189,6 +226,7 @@ export interface ModernAdminJSON {
   branding: ModernAdminOptions['branding']
   auth: Record<string, unknown>
   resources: ResourceJSON[]
+  rolesResourceId?: string
   features: AdminFeatures
 }
 
@@ -227,6 +265,7 @@ export class ModernAdmin {
    */
   private cacheDependents: Map<string, { responses: Set<string>; rollups: Set<string> }> | null =
     null
+  private readonly tenancy?: TenantResolver
 
   constructor(public readonly options: ModernAdminOptions = {}) {
     // Publish the opted-in commercial feature flags into the process-global
@@ -252,12 +291,17 @@ export class ModernAdmin {
     this.componentLoader = options.componentLoader ?? new ComponentLoader()
     this.realtime = options.realtime ?? new NoopRealtimeBus()
     this.resources = ResourcesFactory.buildResources({
+      tenancyEnabled: Boolean(options.tenancy),
       databases: options.databases ?? [],
       resources: options.resources ?? [],
       adapters: options.adapters ?? [],
       plugins: options.plugins ?? [],
       logger: this.logger,
     })
+    if (options.tenancy) {
+      this.tenancy = new TenantResolver(options.tenancy)
+      this.tenancy.configure(this.resources, options.rolesResourceId)
+    }
     for (const resource of this.resources) {
       resource.decorate().resourceLookup = (id) => this.findResource(id)
     }
@@ -276,7 +320,7 @@ export class ModernAdmin {
     const resourceId = this.options.rolesResourceId
     if (!resourceId) return null
     const cached = await this.cacheRuntime.read<{ permissions: RolePermissions | null }>(
-      cacheKey('role-perms', roleName),
+      cacheKey('role-perms', resourceId, roleName),
       {
         enabled: true,
         ttl: Math.max(1, this.options.rolePermissionsCacheTtl ?? 300),
@@ -295,6 +339,11 @@ export class ModernAdmin {
         const record = await resource.findOne(roleName)
         const nested = record ? (unflatten(record.params) as Record<string, unknown>) : {}
         const raw = nested.permissions
+        // BaseRecord flattening omits empty objects. On a role with a permissions
+        // field, an omitted value represents an empty grant set.
+        if (record && raw === undefined && resource.decorate().getPropertyByKey('permissions')) {
+          return { permissions: {} }
+        }
         const permissions =
           raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as RolePermissions) : null
         return { permissions }
@@ -367,6 +416,7 @@ export class ModernAdmin {
     resourceId: string,
     recordIds: string[] = [],
     changed?: ParamsType[],
+    tenant?: TenantContext,
   ): Promise<void> {
     await this.invalidateMutationRollups(resourceId, changed)
     const tags = new Set<string>([listTag(resourceId)])
@@ -379,7 +429,41 @@ export class ModernAdmin {
       tags.add(listTag(dependent))
       tags.add(recordsTag(dependent))
     }
-    await this.cacheRuntime.invalidateTags(Array.from(tags))
+    await this.cacheRuntime.invalidateTags(
+      Array.from(tags, (tag) => (tenant ? this.tenantCacheTag(tenant, tag) : tag)),
+    )
+  }
+
+  actionCacheTags(context: ActionContext, tags: string[]): string[] {
+    return this.tenantReadTags(tags, context.tenant)
+  }
+
+  tenantReadTags(tags: string[], tenant: TenantContext | undefined): string[] {
+    if (!tenant) return tags
+    return [
+      ...tags,
+      ...tags.map((tag) => this.tenantCacheTag(tenant, tag)),
+      ...(this.options.rolesResourceId
+        ? [rolePermissionsTag(), rolePermissionsTag(tenant.role)]
+        : []),
+    ]
+  }
+
+  tenantCacheKey(key: string, principal: CurrentAdmin | undefined, tenant: TenantContext): string {
+    return cacheKey(
+      'tenant-response',
+      stableCacheStringify([
+        this.options.tenancy?.namespace ?? this.rootPath,
+        tenant,
+        principal?.id,
+        principal?.apiKey,
+        key,
+      ]),
+    )
+  }
+
+  private tenantCacheTag(tenant: TenantContext, tag: string) {
+    return `tenant:${JSON.stringify([this.options.tenancy?.namespace ?? this.rootPath, tenant.tenantId, tag])}`
   }
 
   /**
@@ -400,6 +484,88 @@ export class ModernAdmin {
     return r
   }
 
+  async resolveTenantPrincipal(
+    identity: CurrentAdmin | undefined,
+    requestedId?: string,
+    recheck = false,
+  ): Promise<CurrentAdmin | undefined> {
+    return this.tenancy ? this.tenancy.resolve(identity, requestedId, recheck) : identity
+  }
+
+  tenantContext(principal: CurrentAdmin | undefined): TenantContext | undefined {
+    return this.tenancy?.context(principal)
+  }
+
+  /** Resolve resources for an already authorized request, including related resources. */
+  resourceForPrincipal(resourceId: string, principal?: CurrentAdmin): BaseResource {
+    const resource = this.findResource(resourceId)
+    if (!this.options.tenancy) return resource
+    if (resource.decorate().options.tenancy?.mode === 'platform') {
+      throw new ResourceNotFoundError(resourceId)
+    }
+    const tenant = this.tenantContext(principal)
+    if (!tenant) throw new ForbiddenError()
+    return resource.forTenant(tenant, async (params) => {
+      for (const property of resource.decorate().properties) {
+        const path = property.path()
+        const value = params[path]
+        const reference = property.reference()
+        if (
+          !reference ||
+          !property.property.isStored() ||
+          property.isArray() ||
+          value == null ||
+          value === ''
+        )
+          continue
+        if (
+          (typeof value === 'string' || typeof value === 'number') &&
+          this.canExposeReference(resource, reference) &&
+          (await this.loadReferences(reference, [String(value)], principal)).has(String(value))
+        )
+          continue
+        throw new ValidationError({
+          [path]: { type: 'foreignKey', message: 'Related record not found' },
+        })
+      }
+    })
+  }
+
+  /** Fetch once per relation. Only rows loaded here enter the per-record access check. */
+  async loadReferences(
+    id: string,
+    ids: string[],
+    principal?: CurrentAdmin,
+  ): Promise<Map<string, BaseRecord>> {
+    const resource = this.resourceForPrincipal(id, principal)
+    const result = new Map<string, BaseRecord>()
+    if (!ids.length) return result
+    const tenant = this.tenantContext(principal)
+    if (!tenant) {
+      for (const record of await resource.findMany(ids)) result.set(record.id(), record)
+      return result
+    }
+    const show = resource.decorate().getAction('show')
+    const gate = await this.resolvePrincipalGate(principal)
+    if (!show || gate(id, 'show') !== null) return result
+    const records = await resource.findMany(ids)
+    const allowed = await this.accessiblePropertyPaths(resource, principal)
+    const context = {
+      admin: this,
+      resource,
+      action: show.toDescriptor(),
+      cache: this.cache,
+      cacheRuntime: this.cacheRuntime,
+      currentAdmin: principal,
+      tenant,
+    }
+    for (const record of records) {
+      if (!(await show.isAccessible({ ...context, record }))) continue
+      result.set(record.id(), resource.build(filterParamsByPropertyPaths(record.params, allowed)))
+    }
+    return result
+  }
+
   /**
    * Register additional resources after construction. Used by transports that
    * collect resources from feature modules (e.g. NestJS `forFeature`) and
@@ -418,6 +584,7 @@ export class ModernAdmin {
     if (databases.length === 0 && resources.length === 0) return []
 
     const built = ResourcesFactory.buildResources({
+      tenancyEnabled: Boolean(this.options.tenancy),
       databases,
       resources,
       adapters,
@@ -425,14 +592,16 @@ export class ModernAdmin {
       logger: this.logger,
     })
     const existing = new Set(this.resources.map((r) => r.decorate().id))
-    const added: BaseResource[] = []
-    for (const r of built) {
+    const added = built.filter((r) => {
       const id = r.decorate().id
-      if (existing.has(id)) continue
+      if (existing.has(id)) return false
+      existing.add(id)
+      return true
+    })
+    this.tenancy?.configure(added, this.options.rolesResourceId)
+    for (const r of added) {
       this.resources.push(r)
       r.decorate().resourceLookup = (id) => this.findResource(id)
-      existing.add(id)
-      added.push(r)
     }
     if (added.length > 0) this.cacheDependents = null
     return added
@@ -488,6 +657,7 @@ export class ModernAdmin {
    */
   private async resolvePrincipalGate(
     currentAdmin: CurrentAdmin | undefined,
+    draftPermissions?: RolePermissions,
   ): Promise<(resourceId: string, action: string) => string | null> {
     // Role-based principal gate. When `rolesResourceId` is configured the
     // principal's `role` is resolved against that resource's permission
@@ -496,9 +666,15 @@ export class ModernAdmin {
     // is configured (framework-wide opt-in).
     const rolesEnabled = Boolean(this.options.rolesResourceId)
     const role = currentAdmin?.role
-    const perms = rolesEnabled ? await this.getRolePermissions(role) : null
+    const perms = rolesEnabled ? (draftPermissions ?? (await this.getRolePermissions(role))) : null
 
     return (resourceId, action) => {
+      if (this.tenancy) {
+        const mode = this.tenancy.mode(resourceId)
+        if (mode === 'platform' || (mode === 'sharedReadOnly' && !sharedReadActions.has(action))) {
+          return 'Operation is unavailable for this organization'
+        }
+      }
       // API-key principal gate. If the principal carries an `apiKey` claim,
       // the requested resource×action must be in its allowlist. A wildcard
       // entry (`'*'` action or a `'*'` resource key) opens the gate. This
@@ -510,18 +686,10 @@ export class ModernAdmin {
 
       if (!rolesEnabled) return null
 
-      // Default-deny for anonymous: configuring `rolesResourceId` opts the
-      // deployment into role enforcement, so a principal with no `role`
-      // (anonymous / unauthenticated) is rejected outright instead of being
-      // waved through. This closes the transport-layer fail-open where an
-      // unauthenticated request whose `currentAdmin` was never populated would
-      // otherwise skip the gate entirely. A principal that *has* a role but
-      // whose row/matrix doesn't resolve is still open (see the "unknown role"
-      // case) — that is the separate, deliberate upgrade-compat stance.
-      if (!role) {
-        return `Anonymous access is not permitted for action "${action}" on "${resourceId}"`
+      if (!role || !perms) {
+        return 'No permission matrix is configured for the current role'
       }
-      if (perms && !permissionsAllow(perms, resourceId, action)) {
+      if (!permissionsAllow(perms, resourceId, action)) {
         return `Role "${role}" does not grant access to action "${action}" on "${resourceId}"`
       }
       return null
@@ -540,12 +708,21 @@ export class ModernAdmin {
     resourceId: string,
     action: string,
     currentAdmin?: CurrentAdmin,
+    record?: BaseRecord,
   ): Promise<boolean> {
     let resource: BaseResource
     try {
-      resource = this.findResource(resourceId)
-    } catch {
-      return false
+      if (this.tenancy && !this.tenantContext(currentAdmin))
+        currentAdmin = await this.tenancy.resolve(currentAdmin)
+      resource = this.resourceForPrincipal(resourceId, currentAdmin)
+      if (record && resource.tenantContext) {
+        const scoped = await resource.findOne(record.id())
+        if (!scoped) return false
+        record = scoped
+      }
+    } catch (error) {
+      if (error instanceof ForbiddenError || error instanceof ResourceNotFoundError) return false
+      throw error
     }
     const decorator = resource.decorate()
     const actionDecorator = decorator.getAction(action)
@@ -556,6 +733,8 @@ export class ModernAdmin {
       action: actionDecorator.toDescriptor(),
       cache: this.cache,
       cacheRuntime: this.cacheRuntime,
+      ...(this.tenancy ? { tenant: this.tenantContext(currentAdmin) } : {}),
+      ...(record && actionDecorator.actionType() === 'record' ? { record } : {}),
       ...(currentAdmin !== undefined ? { currentAdmin } : {}),
     }
     try {
@@ -567,15 +746,76 @@ export class ModernAdmin {
     }
   }
 
-  async invoke<R extends ActionResponse = ActionResponse>(
-    request: ActionRequest,
-    currentAdmin?: CurrentAdmin,
-  ): Promise<R> {
-    const resource = this.findResource(request.params.resourceId)
+  /** Evaluate an unsaved role against action access predicates without invoking actions. */
+  async previewRolePermissions(
+    resource: BaseResource,
+    role: string,
+    permissions: RolePermissions,
+    currentAdmin: CurrentAdmin,
+    record?: BaseRecord,
+  ): Promise<Record<string, 'allowed' | 'denied' | 'needsRecord' | 'unavailable'>> {
+    const principal = { ...currentAdmin, role }
+    const gate = await this.resolvePrincipalGate(principal, permissions)
+    const decorator = resource.decorate()
+    const actions = decorator.toJSON().actions
+    const entries = await Promise.all(
+      actions.map(async (action) => {
+        if (gate(decorator.id, action.name)) return [action.name, 'denied'] as const
+        const candidate = decorator.getAction(action.name)!
+        if (
+          typeof candidate.merged.isAccessible === 'function' &&
+          !record &&
+          action.actionType !== 'resource'
+        ) {
+          return [action.name, 'needsRecord'] as const
+        }
+        try {
+          const allowed = await candidate.isAccessible({
+            admin: this,
+            resource,
+            action,
+            currentAdmin: principal,
+            cache: this.cache,
+            cacheRuntime: this.cacheRuntime,
+            ...(record && action.actionType === 'record' ? { record } : {}),
+            ...(record && action.actionType === 'bulk' ? { records: [record] } : {}),
+          })
+          return [action.name, allowed ? 'allowed' : 'denied'] as const
+        } catch {
+          return [action.name, 'unavailable'] as const
+        }
+      }),
+    )
+    return Object.fromEntries(entries)
+  }
+
+  private async prepareAction(request: ActionRequest, currentAdmin?: CurrentAdmin) {
+    if (this.tenancy && !this.tenantContext(currentAdmin))
+      currentAdmin = await this.tenancy.resolve(currentAdmin)
+    const tenant = this.tenantContext(currentAdmin)
+    const base = this.resourceForPrincipal(request.params.resourceId, currentAdmin)
+    const resource =
+      base.decorate().options.recycleBin && ['trash', 'restore'].includes(request.params.action)
+        ? base.forRecycleBin()
+        : base
     const decorator = resource.decorate()
     const actionDecorator = decorator.getAction(request.params.action)
     if (!actionDecorator) {
       throw new ActionNotFoundError(request.params.action, decorator.id)
+    }
+    if (
+      decorator.options.recycleBin &&
+      request.params.action === 'trash' &&
+      request.method !== 'get'
+    ) {
+      throw new ActionNotFoundError(request.params.action, decorator.id)
+    }
+    if (
+      tenant &&
+      decorator.options.tenancy?.mode === 'sharedReadOnly' &&
+      request.method !== 'get'
+    ) {
+      throw new ForbiddenError()
     }
     const context: ActionContext = {
       admin: this,
@@ -584,6 +824,7 @@ export class ModernAdmin {
       cache: this.cache,
       cacheRuntime: this.cacheRuntime,
       ...(currentAdmin !== undefined ? { currentAdmin } : {}),
+      ...(tenant ? { tenant } : {}),
     }
 
     bindRelationFilterScope(request, context)
@@ -592,15 +833,54 @@ export class ModernAdmin {
       if (id) {
         const record = await resource.findOne(id)
         if (record) context.record = record
+        else if (tenant) throw new RecordNotFoundError(id, decorator.id)
       }
     } else if (actionDecorator.actionType() === 'bulk') {
       const ids = (request.params.recordIds ?? '').split(',').filter(Boolean)
       if (ids.length > 0) {
         context.records = await resource.findMany(ids)
+        if (tenant) {
+          const found = new Set(context.records.map((record) => record.id()))
+          const missing = ids.find((id) => !found.has(id))
+          if (missing !== undefined) throw new RecordNotFoundError(missing, decorator.id)
+        }
       }
     }
 
     await this.assertActionAccess(decorator, actionDecorator, context)
+
+    return { decorator, actionDecorator, context }
+  }
+
+  /** Run authorization and the action's read-only validation callback. */
+  async validateAction(request: ActionRequest, currentAdmin?: CurrentAdmin): Promise<void> {
+    const { actionDecorator, context } = await this.prepareAction(request, currentAdmin)
+    if (context.tenant) context.resource.rejectOwnerInput(request.payload ?? {})
+    await actionDecorator.merged.validate?.(request, context)
+  }
+
+  async invoke<R extends ActionResponse = ActionResponse>(
+    request: ActionRequest,
+    currentAdmin?: CurrentAdmin,
+  ): Promise<R> {
+    const { decorator, actionDecorator, context } = await this.prepareAction(request, currentAdmin)
+    let expectedValues = request.expectedValues && { ...request.expectedValues }
+    const versionField = decorator.options.optimisticLock?.field
+    if (versionField && actionDecorator.name() === 'edit' && request.method !== 'get') {
+      if (!context.record)
+        throw new RecordNotFoundError(request.params.recordId ?? '', decorator.id)
+      const version = context.record.get(versionField) ?? null
+      if (
+        !request.useCurrentVersion &&
+        !expectedValues &&
+        request.expectedVersion !== String(version ?? 'unversioned')
+      )
+        throw new RecordConflictError()
+      expectedValues = { ...expectedValues, [versionField]: version }
+    }
+    const target = context.tenant || expectedValues ? actionTarget(request) : undefined
+    if (context.tenant) context.resource.rejectOwnerInput(request.payload ?? {})
+    if (request.method !== 'get') await actionDecorator.merged.validate?.(request, context)
 
     const previous =
       decorator.options.analytics?.rollups && request.method !== 'get'
@@ -616,27 +896,51 @@ export class ModernAdmin {
         req = await fn(req, context)
       }
     }
-    let response: R
-    try {
-      response = await action.handler(req, context)
+    if (target !== undefined) {
+      if (target !== actionTarget(req)) throw new ForbiddenError()
+      context.resource.rejectOwnerInput(req.payload ?? {})
+    }
+    if (expectedValues) context.expectedValues = expectedValues
+    if (request.method !== 'get') {
+      for (const prepare of context.beforeHandler ?? []) await prepare(req)
+    }
+    const transactional = Boolean(context.tenant && request.method !== 'get')
+    const afterCommit: Array<() => void | Promise<void>> | undefined = transactional
+      ? []
+      : undefined
+    if (afterCommit) context.afterCommit = (callback) => afterCommit.push(callback)
+    const execute = async (): Promise<R> => {
+      let output = await action.handler(req, context)
       if (action.after) {
         const hooks = Array.isArray(action.after) ? action.after : [action.after]
         for (const fn of hooks as After<R>[]) {
-          response = await fn(response, req, context)
+          output = await fn(output, req, context)
         }
       }
+      return output
+    }
+    let response: R
+    try {
+      response = transactional ? await context.resource.transaction(execute) : await execute()
     } catch (error) {
-      // The write may already have committed before a hook threw. A record
-      // snapshot cannot safely narrow the affected window in this case.
-      if (
-        (request.method !== 'get' &&
-          ['new', 'edit', 'delete', 'bulkDelete'].includes(actionDecorator.name())) ||
-        action.invalidates === true
+      // A hook can throw after the handler has committed.
+      await this.invalidateMutationCaches(
+        actionDecorator.name(),
+        action.invalidates,
+        {},
+        request,
+        context,
       )
-        await this.invalidateMutationRollups(decorator.id)
-      if (Array.isArray(action.invalidates))
-        for (const id of action.invalidates) await this.invalidateMutationRollups(id)
       throw error
+    }
+    if (afterCommit) {
+      for (const callback of afterCommit) {
+        try {
+          await callback()
+        } catch (error) {
+          this.logger.error('Post-commit action hook failed', { error })
+        }
+      }
     }
     await this.invalidateMutationCaches(
       actionDecorator.name(),
@@ -653,6 +957,23 @@ export class ModernAdmin {
     // their verdict per principal.
     response = await this.annotateRecordActions(response, context)
     response = await this.filterActionResponseProperties(response, context)
+    if (context.tenant && request.method !== 'get' && this.options.logStore) {
+      try {
+        const { recordId, recordIds } = req.params
+        await this.options.logStore.record({
+          id: uuidv7(),
+          tenantId: context.tenant.tenantId,
+          resourceId: decorator.id,
+          action: actionDecorator.name(),
+          userId: context.currentAdmin!.id,
+          at: Date.now(),
+          ...(recordId ? { recordId } : {}),
+          ...(recordIds ? { recordIds: recordIds.split(',').filter(Boolean) } : {}),
+        })
+      } catch (error) {
+        this.logger.error('Tenant audit log write failed', { error })
+      }
+    }
     await this.emitMutationEvents(actionDecorator.name(), response, request, context)
     return response
   }
@@ -667,7 +988,7 @@ export class ModernAdmin {
    * that window and additionally drops dependent resources' caches
    * (populated references, m2m hydration).
    *
-   * Custom actions participate by declaring `invalidates` on the action.
+   * Custom submissions invalidate their own resource by default.
    */
   private async invalidateMutationCaches(
     actionName: string,
@@ -677,17 +998,20 @@ export class ModernAdmin {
     context: ActionContext,
     previous?: ParamsType[],
   ): Promise<void> {
-    const resourceId = context.resource.decorate().id
+    const decorator = context.resource.decorate()
+    const resourceId = decorator.id
+    const isRestore = actionName === 'restore' && Boolean(decorator.options.recycleBin)
     const isBuiltInMutation =
       actionName === 'new' ||
       actionName === 'edit' ||
       actionName === 'delete' ||
-      actionName === 'bulkDelete'
-    if (!isBuiltInMutation && invalidates === undefined) return
+      actionName === 'bulkDelete' ||
+      isRestore
+    if (!isBuiltInMutation && invalidates === false) return
 
     // `new` GET renders the blank form; `edit` GET renders the current
     // values — neither mutates anything.
-    if (isBuiltInMutation && request.method === 'get') return
+    if (request.method === 'get') return
 
     const recordResponse = response as { record?: { id?: string } }
     const recordIds = new Set<string>()
@@ -696,13 +1020,14 @@ export class ModernAdmin {
     if (recordResponse.record?.id) recordIds.add(String(recordResponse.record.id))
 
     const targets = new Set<string>()
-    if (isBuiltInMutation || invalidates === true) targets.add(resourceId)
+    if (isBuiltInMutation || invalidates === true || invalidates === undefined)
+      targets.add(resourceId)
     if (Array.isArray(invalidates)) for (const id of invalidates) targets.add(id)
 
     let changed: ParamsType[] | undefined
     if (previous && isBuiltInMutation) {
       const params = (response as { record?: RecordJSON }).record?.params
-      if (actionName === 'new' && params) changed = [params]
+      if ((actionName === 'new' || isRestore) && params) changed = [params]
       if (actionName === 'edit' && params && previous.length) changed = [...previous, params]
       if (actionName === 'delete' && previous.length) changed = previous
       if (actionName === 'bulkDelete' && previous.length === recordIds.size) changed = previous
@@ -710,8 +1035,12 @@ export class ModernAdmin {
     for (const target of targets) {
       await this.invalidateResourceCaches(
         target,
-        target === resourceId ? Array.from(recordIds) : [],
+        (target === resourceId && isBuiltInMutation) ||
+          (target === resourceId && invalidates === true)
+          ? Array.from(recordIds)
+          : [],
         target === resourceId ? changed : undefined,
+        context.tenant,
       )
     }
     if (this.options.rolesResourceId && targets.has(this.options.rolesResourceId)) {
@@ -730,8 +1059,36 @@ export class ModernAdmin {
     request: ActionRequest,
     context: ActionContext,
   ): Promise<void> {
+    if (request.method === 'get') return
+    const decorator = context.resource.decorate()
+    const resourceId = decorator.id
+    const isRestore = actionName === 'restore' && Boolean(decorator.options.recycleBin)
+    if (context.tenant) {
+      // A bulk delete needs only one invalidation. Never publish record data.
+      const kind =
+        actionName === 'new' || isRestore
+          ? 'created'
+          : actionName === 'edit'
+            ? 'updated'
+            : actionName === 'delete' || actionName === 'bulkDelete'
+              ? 'deleted'
+              : undefined
+      if (kind) {
+        try {
+          await this.realtime.publish({
+            kind,
+            resourceId,
+            at: Date.now(),
+            tenantId: context.tenant.tenantId,
+            tenantNamespace: this.options.tenancy?.namespace ?? this.rootPath,
+          })
+        } catch {
+          // A transport failure cannot undo the committed write.
+        }
+      }
+      return
+    }
     const events: RealtimeEvent[] = []
-    const resourceId = context.resource.decorate().id
     const actorId = context.currentAdmin?.id ? String(context.currentAdmin.id) : undefined
     const at = Date.now()
     const recordResponse = response as {
@@ -740,7 +1097,7 @@ export class ModernAdmin {
     const recordId = recordResponse.record?.id ?? request.params.recordId
     const params = recordResponse.record?.params
 
-    if (actionName === 'new') {
+    if (actionName === 'new' || isRestore) {
       events.push({
         kind: 'created',
         resourceId,
@@ -806,11 +1163,19 @@ export class ModernAdmin {
   toJSON(currentAdmin: CurrentAdmin | null): Promise<ModernAdminJSON>
   toJSON(currentAdmin?: CurrentAdmin | null): ModernAdminJSON | Promise<ModernAdminJSON> {
     if (currentAdmin !== undefined) {
+      if (this.options.tenancy && !this.tenantContext(currentAdmin ?? undefined)) {
+        return this.resolveTenantPrincipal(currentAdmin ?? undefined).then((principal) =>
+          this.toJSON(principal ?? null),
+        )
+      }
       const principal = currentAdmin ?? undefined
+      const available = this.options.tenancy
+        ? this.resources.filter((r) => r.decorate().options.tenancy?.mode !== 'platform')
+        : this.resources
       return Promise.all([
         this.resolvePrincipalGate(principal),
         Promise.all(
-          this.resources.map((r) =>
+          available.map((r) =>
             r.decorate().toJSON({
               admin: this,
               resource: r,
@@ -829,7 +1194,23 @@ export class ModernAdmin {
           ...resource,
           actions: resource.actions.filter((a) => gate(resource.id, a.name) === null),
         })),
-        features: resolveFeatures(this.options.features),
+        ...(this.options.rolesResourceId && !this.options.tenancy
+          ? { rolesResourceId: this.options.rolesResourceId }
+          : {}),
+        features: resolveFeatures(
+          this.options.tenancy
+            ? {
+                savedViews: this.options.features?.savedViews,
+                csvImportResources: this.options.features?.csvImportResources,
+                backgroundExport: this.options.features?.backgroundExport,
+                realtime: this.options.features?.realtime,
+                history: this.options.features?.history ?? false,
+                auditLog: this.options.features?.auditLog ?? false,
+                bulkEditResources: this.options.features?.bulkEditResources,
+                webhooks: this.options.features?.webhooks ?? false,
+              }
+            : this.options.features,
+        ),
       }))
     }
     return {
@@ -837,6 +1218,7 @@ export class ModernAdmin {
       branding: this.options.branding,
       auth: this.auth.getUiProps(),
       resources: this.resources.map((r) => r.decorate().toJSON()),
+      ...(this.options.rolesResourceId ? { rolesResourceId: this.options.rolesResourceId } : {}),
       features: resolveFeatures(this.options.features),
     }
   }
@@ -854,10 +1236,21 @@ export class ModernAdmin {
     const entries = await Promise.all(
       resource.decorate().properties.map(async (property) => ({
         path: property.path(),
-        accessible: await property.isAccessible(context),
+        accessible:
+          this.canExposeReference(resource, property.reference()) &&
+          (await property.isAccessible(context)),
       })),
     )
     return new Set(entries.filter((entry) => entry.accessible).map((entry) => entry.path))
+  }
+
+  private canExposeReference(resource: BaseResource, reference: string | null): boolean {
+    if (!this.options.tenancy || !reference) return true
+    const mode = this.tenancy?.mode(reference)
+    if (!mode || mode === 'platform') return false
+    return (
+      resource.decorate().options.tenancy?.mode !== 'sharedReadOnly' || mode === 'sharedReadOnly'
+    )
   }
 
   async filterRecordJSON(
@@ -967,18 +1360,11 @@ export class ModernAdmin {
     if (!recordResponse.record && !recordResponse.records) return response
 
     const allowed = await this.accessiblePropertyPaths(context.resource, context.currentAdmin)
+    const project = (record: RecordJSON) => filterRecordJSONByPropertyPaths(record, allowed)
     return {
       ...response,
-      ...(recordResponse.record
-        ? { record: filterRecordJSONByPropertyPaths(recordResponse.record, allowed) }
-        : {}),
-      ...(recordResponse.records
-        ? {
-            records: recordResponse.records.map((record) =>
-              filterRecordJSONByPropertyPaths(record, allowed),
-            ),
-          }
-        : {}),
+      ...(recordResponse.record ? { record: project(recordResponse.record) } : {}),
+      ...(recordResponse.records ? { records: recordResponse.records.map(project) } : {}),
     }
   }
 }

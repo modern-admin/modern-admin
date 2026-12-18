@@ -251,3 +251,34 @@ describe('setupPrismaSystem', () => {
     expect(sys.logStore).toBeDefined()
   })
 })
+
+describe('optional organization columns', () => {
+  it('uses the original query shape on clients generated before tenancy support', async () => {
+    const prisma = fakePrisma()
+    const { webhookStore } = setupPrismaSystem(prisma)
+    const hook = await webhookStore.create({
+      name: 'single',
+      url: 'https://example.com',
+      events: [],
+    })
+    expect(prisma.maWebhook.rows[0]).not.toHaveProperty('tenantId')
+    expect(await webhookStore.get(hook.id)).toEqual(hook)
+    expect(await webhookStore.list()).toEqual([hook])
+    expect(() => webhookStore.forTenant('a')).toThrow('tenantId')
+  })
+
+  it('keeps global and tenant webhooks separate on the extended schema', async () => {
+    const prisma = fakePrisma()
+    Object.assign(prisma.maWebhook, { fields: { tenantId: {} } })
+    const { webhookStore } = setupPrismaSystem(prisma)
+    const alpha = webhookStore.forTenant('alpha')
+    const beta = webhookStore.forTenant('beta')
+    const hook = await alpha.create({ name: 'a', url: 'https://example.com', events: [] })
+    expect(await alpha.get(hook.id)).toEqual(hook)
+    expect(await beta.get(hook.id)).toBeNull()
+    expect(await webhookStore.list()).toEqual([])
+    await expect(beta.update(hook.id, { name: 'b' })).rejects.toThrow()
+    await expect(beta.delete(hook.id)).rejects.toThrow()
+    expect(await alpha.list()).toEqual([hook])
+  })
+})

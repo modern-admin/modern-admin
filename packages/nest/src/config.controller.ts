@@ -31,6 +31,25 @@ export class ConfigController {
   async get(@Req() req: AdminRequest): Promise<ModernAdminJSON> {
     // `null` — not `undefined` — is the anonymous-but-filtered overload.
     // `undefined` would select the synchronous, unfiltered snapshot.
-    return this.admin.toJSON(req.currentAdmin ?? null)
+    const config = await this.admin.toJSON(req.currentAdmin ?? null)
+    if (config.features.csvImportResources) {
+      const enabled = new Set(config.features.csvImportResources)
+      config.features.csvImportResources = config.resources
+        .filter(
+          (resource) =>
+            enabled.has(resource.id) && resource.actions.some((action) => action.name === 'new'),
+        )
+        .map((resource) => resource.id)
+    }
+    if (config.features.bulkEditResources) {
+      const enabled = new Set(config.features.bulkEditResources)
+      config.features.bulkEditResources = config.resources
+        .filter(
+          (resource) =>
+            enabled.has(resource.id) && resource.actions.some((action) => action.name === 'edit'),
+        )
+        .map((resource) => resource.id)
+    }
+    return config
   }
 }

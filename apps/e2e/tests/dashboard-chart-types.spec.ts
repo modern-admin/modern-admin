@@ -1,3 +1,4 @@
+import { saveDashboard } from './_dashboard.js'
 // Screenshot-based verification that each ChartDef `visualisation`
 // (kpi / line / area / bar / stat / gauge / barGauge) actually renders as the type it advertises.
 //
@@ -19,7 +20,7 @@ const EMPTY_DASHBOARD = { version: 1, charts: [], groups: [] }
 const ARTIFACTS_DIR = 'playwright/.artifacts'
 
 async function resetDashboard(request: APIRequestContext): Promise<void> {
-  const res = await request.put(adminApi('/dashboard'), { data: EMPTY_DASHBOARD })
+  const res = await saveDashboard(request, adminApi('/dashboard'), { data: EMPTY_DASHBOARD })
   expect(res.ok()).toBeTruthy()
 }
 
@@ -45,7 +46,7 @@ function makeChartDef(overrides: Record<string, unknown>): Record<string, unknow
 }
 
 async function seed(request: APIRequestContext, charts: Record<string, unknown>[]): Promise<void> {
-  const res = await request.put(adminApi('/dashboard'), {
+  const res = await saveDashboard(request, adminApi('/dashboard'), {
     data: { version: 1, charts, groups: [] },
   })
   expect(res.ok()).toBeTruthy()
@@ -62,6 +63,86 @@ async function waitForChart(page: Page, title: string): Promise<void> {
 }
 
 test.describe.configure({ mode: 'serial' })
+
+test('opens the matching records from a continuous five-minute count chart', async ({
+  page,
+  request,
+}) => {
+  const filters = { published: { operator: 'eq', value: false } }
+  const search = await request.post(adminApi('/timeseries'), {
+    data: {
+      resource: 'posts',
+      dateField: 'publishedAt',
+      metric: 'count',
+      step: 'day',
+      from: '2024-01-01T00:00:00.000Z',
+      to: '2024-12-31T23:59:59.999Z',
+      filters,
+    },
+  })
+  expect(search.ok()).toBeTruthy()
+  const date = (await search.json()).series[0].points[0].date as string
+  const tabId = uuidv7()
+  const timestamp = new Date().toISOString()
+  const chart = makeChartDef({
+    title: 'Unpublished posts by author',
+    visualisation: 'area',
+    width: 'full',
+    step: '5m',
+    groupId: tabId,
+    groupBy: 'authorId',
+    topN: 1,
+    filters,
+    timeRange: { preset: 'custom', from: date, to: date },
+  })
+  const saved = await saveDashboard(request, adminApi('/dashboard'), {
+    data: {
+      version: 1,
+      charts: [chart],
+      groups: [
+        { id: uuidv7(), name: 'Overview', order: 0, createdAt: timestamp, updatedAt: timestamp },
+        { id: tabId, name: 'Publishing', order: 1, createdAt: timestamp, updatedAt: timestamp },
+      ],
+    },
+  })
+  expect(saved.ok(), await saved.text()).toBeTruthy()
+  try {
+    await page.goto('/')
+    const seriesResponse = page.waitForResponse(
+      (res) => res.url().endsWith('/timeseries') && res.request().method() === 'POST',
+    )
+    await page.getByRole('tab', { name: 'Publishing' }).click()
+    const { series } = await (await seriesResponse).json()
+    const { key, points } = series[0]
+    const curve = page.locator('.recharts-area-curve').first()
+    await expect(curve).toBeVisible()
+    const first = await curve.evaluate((element) => {
+      const path = element as SVGPathElement
+      const length = path.getTotalLength()
+      const firstPoint = path.getPointAtLength(0)
+      const screen = firstPoint.matrixTransform(path.getScreenCTM()!)
+      return { x: screen.x, y: screen.y, length }
+    })
+    expect(first.length).toBeGreaterThan(100)
+    await page.mouse.move(first.x + 0.5, first.y + 2)
+    const point = page.getByRole('button', { name: /^Open records/ })
+    await expect(point).toBeVisible()
+    const [list] = await Promise.all([
+      page.waitForResponse((res) => res.url().includes('/posts/actions/list?')),
+      point.click(),
+    ])
+    const query = new URL(list.url()).searchParams
+    expect(query.get('filters[authorId][values][]')).toBe(key)
+    expect(query.get('filters[published][value]')).toBe('false')
+    expect(query.get('filters[publishedAt][from]')).toBe(points[0].date)
+    expect((await list.json()).meta.total).toBe(points[0].value)
+    await page.goBack()
+    await expect(page.getByRole('tab', { name: 'Publishing', selected: true })).toBeVisible()
+    await expect(page.getByTitle('Unpublished posts by author', { exact: true })).toBeVisible()
+  } finally {
+    await resetDashboard(request)
+  }
+})
 
 test.describe('Dashboard chart visualisations — rendered types', () => {
   test.beforeAll(async ({ request }) => {

@@ -28,6 +28,7 @@ import {
 import { ModernAdminModule } from '@modern-admin/nest'
 import { ApiStockMediaGenerationProvider } from '@modern-admin/api-stock'
 import { PrismaDatabase, PrismaResource } from '@modern-admin/adapter-prisma'
+import { demoLifecycleEnabled, DemoLifecycleModule } from './demo-lifecycle.module.js'
 import { ModernAdminGraphqlModule } from '@modern-admin/graphql'
 import { RetentionModule } from '@modern-admin/queue'
 import {
@@ -58,6 +59,7 @@ import {
 } from '@modern-admin/app-shared'
 import { Redis } from 'ioredis'
 import { prisma } from './db.js'
+import { resolveCurrentAdmin } from './auth.js'
 import { DemoProbesModule, demoDashboardEnabled } from './demo-probes.module.js'
 // Side-effect import: registers Prisma resources with the shared admin
 // source registry before any `@AdminResource` decorator is evaluated.
@@ -122,8 +124,10 @@ const apiKeyService = buildApiKeyService(authProvider)
 
 @Module({
   imports: [
-    // Single-instance demo — ack the in-process pending-registry constraint.
-    ModernAdminUploadModule.forRoot({ acknowledgeSingleInstance: true }),
+    ModernAdminUploadModule.forRoot({
+      pendingStore: system.configStore,
+      mediaLibraryStore: system.configStore,
+    }),
     RetentionModule.forRoot({
       ...(process.env.SYSTEM_RETENTION_CRON ? { cron: process.env.SYSTEM_RETENTION_CRON } : {}),
       history: {
@@ -139,6 +143,12 @@ const apiKeyService = buildApiKeyService(authProvider)
     }),
     ModernAdminModule.forRoot({
       global: true,
+      dataTransfer: {
+        bulkEdit: { resources: { customers: ['name', 'phone', 'tier', 'score'] } },
+        imports: { customers: { matchBy: 'email', normalizeKey: (email) => email.toLowerCase() } },
+        export: { resolveCurrentAdmin },
+      },
+      analyticsAlerts: { resolveCurrentAdmin },
       adapters: [
         {
           Database: PrismaDatabase,
@@ -212,6 +222,7 @@ const apiKeyService = buildApiKeyService(authProvider)
       ...(apiKeyService ? { apiKeyService } : {}),
     }),
     ...(demoDashboardEnabled ? [DemoProbesModule] : []),
+    ...(demoLifecycleEnabled ? [DemoLifecycleModule] : []),
     AdminsAdminModule,
     RolesAdminModule,
     CustomersAdminModule,

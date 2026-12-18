@@ -2,6 +2,8 @@ import { analyticsOptionsZ } from '../analytics/rollup.js'
 import { z } from 'zod'
 import { propertyOptionsZ, type PropertyOptions } from './property-options.js'
 import { actionOptionsZ } from './action-options.js'
+import { resourceTenancyZ } from '../tenancy.js'
+import { resourceViewsZ } from '../resource-views.js'
 
 /**
  * Per-read-action cache override. `enabled: false` skips the cache for that
@@ -90,6 +92,7 @@ export const relatedResourceZ = z.object({
 export type RelatedResource = z.infer<typeof relatedResourceZ>
 
 export const resourceOptionsZ = z.object({
+  tenancy: resourceTenancyZ.optional(),
   /** Override sidebar / route id. Defaults to `resource.id()`. */
   id: z.string().optional(),
   /** Display name; defaults to a humanized id. */
@@ -104,6 +107,8 @@ export const resourceOptionsZ = z.object({
   actions: z.record(z.string(), actionOptionsZ).optional(),
   /** Listing defaults — props & sort. */
   listProperties: z.array(z.string()).optional(),
+  /** Optional alternate layouts for the standalone resource list. */
+  views: resourceViewsZ.optional(),
   showProperties: z.array(z.string()).optional(),
   /** Creation-form whitelist/order. Falls back to `editProperties`. */
   newProperties: z.array(z.string()).optional(),
@@ -133,6 +138,8 @@ export const resourceOptionsZ = z.object({
    */
   cache: cacheOptionsZ.optional(),
   analytics: analyticsOptionsZ.optional(),
+  optimisticLock: z.object({ field: z.string().min(1) }).optional(),
+  recycleBin: z.object({ field: z.string().min(1) }).optional(),
 })
 
 export type ResourceOptions = Omit<z.infer<typeof resourceOptionsZ>, 'properties'> & {

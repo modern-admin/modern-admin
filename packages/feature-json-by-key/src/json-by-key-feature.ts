@@ -33,6 +33,7 @@
 
 import { appendAfterHook, appendBeforeHook, uuidv7 } from '@modern-admin/core'
 import type {
+  ActionContext,
   ActionRequest,
   ActionResponse,
   FeatureFn,
@@ -42,6 +43,7 @@ import type {
 } from '@modern-admin/core'
 import {
   PendingUploadsRegistry,
+  protectPendingUploadKeys,
   UploadProviderRegistry,
   type IUploadProvider,
 } from '@modern-admin/feature-upload'
@@ -287,7 +289,7 @@ export function jsonByKeyFeature(options: JsonByKeyFeatureOptions): FeatureFn {
      * fresh request/payload rather than mutating the caller's object — the
      * runtime threads the returned request downstream.
      */
-    const writeBeforeHook: BeforeHookFn = (request) => {
+    const writeBeforeHook: BeforeHookFn = (request, context) => {
       const payload = request.payload as Record<string, unknown> | undefined
       if (!payload) return request
       const nextPayload: Record<string, unknown> = { ...payload }
@@ -317,6 +319,23 @@ export function jsonByKeyFeature(options: JsonByKeyFeatureOptions): FeatureFn {
         // Only overwrite when we actually saw a virtual — otherwise leave
         // the source property as-is (no-op edits should not zero out JSON).
         if (touched) nextPayload[sourceProperty] = next
+      }
+      const actionContext = context as ActionContext | undefined
+      if (actionContext?.admin && providerIdByVirtual.size && request.method !== 'get') {
+        const beforeHandler = (actionContext.beforeHandler ??= [])
+        beforeHandler.push(async (finalRequest) => {
+          const payload = finalRequest.payload as Record<string, unknown> | undefined
+          for (const { sourceProperty, virtuals } of prepared) {
+            const value = payload?.[sourceProperty]
+            if (!value || typeof value !== 'object' || Array.isArray(value)) continue
+            for (const { key, virtualPath } of virtuals) {
+              const providerId = providerIdByVirtual.get(virtualPath)
+              if (!providerId) continue
+              const keys = fileKeysFromChildValue((value as Record<string, unknown>)[key])
+              await protectPendingUploadKeys(actionContext.admin, virtualPath, providerId, keys)
+            }
+          }
+        })
       }
       return { ...request, payload: nextPayload }
     }
@@ -374,6 +393,11 @@ export function jsonByKeyFeature(options: JsonByKeyFeatureOptions): FeatureFn {
 
     /** After delete: drop every file referenced by the JSON columns. */
     const deleteAfterHook: AfterHookFn = async (response, _request, context) => {
+      if (
+        (context as { resource?: { _decorated?: { options: ResourceOptions } } } | undefined)
+          ?.resource?._decorated?.options.recycleBin
+      )
+        return response
       const ctx = context as { record?: { get(path: string): unknown } } | undefined
       const deletions: Array<Promise<void>> = []
       for (const { sourceProperty, fileProvider } of prepared) {

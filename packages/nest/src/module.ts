@@ -22,12 +22,22 @@ import { ResourceController } from './resource.controller.js'
 import { ConfigController } from './config.controller.js'
 import { AuthController } from './auth.controller.js'
 import { ApiKeysController } from './api-keys.controller.js'
+import { ActivityController } from './activity.controller.js'
+import { AnalyticsAlertsService, analyticsAlertsEnabled } from './analytics-alerts.service.js'
 import { AnalyticsScheduler } from './analytics-scheduler.js'
 import { AnalyticsController } from './analytics.controller.js'
 import { HistoryController } from './history.controller.js'
 import { AuditLogController } from './audit-log.controller.js'
 import { GlobalSearchController } from './global-search.controller.js'
 import { WebhooksController } from './webhooks.controller.js'
+import { PermissionsMatrixController } from './permissions-matrix.controller.js'
+import { SavedViewsController } from './saved-views.controller.js'
+import { BulkEditController, BulkEditProcessor } from './bulk-edit.controller.js'
+import { BULK_EDIT_QUEUE, BulkEditService } from './bulk-edit.service.js'
+import { CsvImportController } from './csv-import.controller.js'
+import { DataExportController, DataExportProcessor } from './data-export.controller.js'
+import { DATA_EXPORT_QUEUE, DataExportService } from './data-export.service.js'
+import type { DataTransferOptions } from './data-transfer.types.js'
 import { DashboardController } from './dashboard.controller.js'
 import { CacheController } from './cache.controller.js'
 import { ModernAdminAuthGuard, ModernAdminConfigGuard } from './auth.guard.js'
@@ -80,8 +90,14 @@ export interface ModernAdminModuleOptions extends ModernAdminOptions {
   publicConfig?: boolean
   /** Store backing global/user/resource settings. Required for AI assistant settings persistence. */
   configStore?: IConfigStore
+  /** Roles allowed to publish and update shared list views. Defaults to admin. */
+  savedViewShareRoles?: string[]
+  /** CSV import and Redis-backed background exports. */
+  dataTransfer?: DataTransferOptions
   /** CronModule schedule. Without a queue, workers refresh hourly. */
   analyticsCron?: string | false
+  /** Optional identity resolver for scheduled alerts. Defaults to the background export resolver. */
+  analyticsAlerts?: { resolveCurrentAdmin: (userId: string) => Promise<CurrentAdmin | null> }
   /** Store backing long-running AI task metadata and event streaming. */
   aiTaskStore?: IAiTaskStore
   /** AI assistant configuration for the built-in chat widget + endpoints. */
@@ -182,6 +198,15 @@ export interface ModernAdminModuleOptions extends ModernAdminOptions {
   webhookDispatcher?: {
     enqueue(job: { webhookId: string; event: string; payload: unknown }): void | Promise<void>
   }
+  /** Dispatcher that resolves the webhook from a store bound to the supplied organization. */
+  tenantWebhookDispatcher?: {
+    enqueue(job: {
+      tenantId: string
+      webhookId: string
+      event: string
+      payload: unknown
+    }): void | Promise<void>
+  }
   /** Roles allowed to inspect and revert record history. Defaults to `['admin']`. */
   historyRoles?: string[]
   /** Roles allowed to inspect the audit log. Defaults to `['admin']`. */
@@ -228,6 +253,17 @@ const deriveFeatures = (
   // can override with `features: { realtime: false }`.
   realtime: options.realtime !== undefined,
   cache: options.cache !== undefined,
+  savedViews: options.configStore !== undefined,
+  activity: Boolean(
+    options.dataTransfer?.export ||
+    options.dataTransfer?.bulkEdit ||
+    (options.aiTaskStore && (options.aiAssistant || options.mediaGeneration)) ||
+    analyticsAlertsEnabled(options),
+  ),
+  analyticsAlerts: analyticsAlertsEnabled(options),
+  csvImportResources: Object.keys(options.dataTransfer?.imports ?? {}),
+  backgroundExport: options.dataTransfer?.export !== undefined,
+  bulkEditResources: Object.keys(options.dataTransfer?.bulkEdit?.resources ?? {}),
   ...(options.features ?? {}),
 })
 
@@ -262,37 +298,42 @@ const deriveFeatures = (
  *    in a synthetic feature module. Use it when you prefer to keep the
  *    registration colocated with the import.
  */
-/**
- * The controller list, shared by `forRoot` and `forRootAsync`.
- *
- * `aiEnabled` is the only axis: Nest resolves `controllers` when the module
- * is *defined*, long before an async factory has run, so it cannot be derived
- * from resolved options. Both entry points therefore take it as an explicit,
- * synchronous flag.
- */
-const buildControllers = (aiEnabled: boolean): NonNullable<DynamicModule['controllers']> => [
+const buildControllers = (
+  aiEnabled: boolean,
+  exportEnabled: boolean,
+  bulkEditEnabled: boolean,
+): NonNullable<DynamicModule['controllers']> => [
   ResourceController,
   ConfigController,
   AuthController,
   ApiKeysController,
   ...(aiEnabled ? [AiAssistantController] : []),
   AnalyticsController,
+  ActivityController,
   HistoryController,
   AuditLogController,
   GlobalSearchController,
   WebhooksController,
   DashboardController,
+  PermissionsMatrixController,
+  SavedViewsController,
+  CsvImportController,
+  ...(bulkEditEnabled ? [BulkEditController] : []),
+  ...(exportEnabled ? [DataExportController] : []),
   CacheController,
   MediaGenerationController,
   MediaGenerationWebhookController,
 ]
 
-/** The AI subsystem's imports — a BullMQ queue, so only when AI is on. */
 const buildImports = (
   aiEnabled: boolean,
   bullQueueEnabled: boolean,
+  exportEnabled: boolean,
+  bulkEditEnabled: boolean,
 ): NonNullable<DynamicModule['imports']> => [
   DiscoveryModule,
+  ...(bulkEditEnabled ? [QueueModule.register({ queues: [BULK_EDIT_QUEUE] })] : []),
+  ...(exportEnabled ? [QueueModule.register({ queues: [DATA_EXPORT_QUEUE] })] : []),
   ...(aiEnabled && bullQueueEnabled
     ? [QueueModule.register({ queues: [AI_ASSISTANT_QUEUE] })]
     : []),
@@ -306,6 +347,8 @@ const buildImports = (
 const buildProviders = (
   aiEnabled: boolean,
   bullQueueEnabled: boolean,
+  exportEnabled: boolean,
+  bulkEditEnabled: boolean,
   optionsProviders: Provider[],
 ): Provider[] => [
   ...optionsProviders,
@@ -319,10 +362,13 @@ const buildProviders = (
     inject: [MODERN_ADMIN_OPTIONS],
   },
   ...(aiEnabled ? [AiAssistantService, ...(bullQueueEnabled ? [AiAssistantProcessor] : [])] : []),
+  ...(exportEnabled ? [DataExportService, DataExportProcessor] : []),
+  ...(bulkEditEnabled ? [BulkEditService, BulkEditProcessor] : []),
   MediaGenerationService,
   AdminControllerScanner,
   ModernAdminBootstrapService,
   AnalyticsScheduler,
+  AnalyticsAlertsService,
   ModernAdminAuthGuard,
   ModernAdminConfigGuard,
   // Bound per-controller via `@UseInterceptors` on the two controllers with
@@ -333,6 +379,7 @@ const buildProviders = (
 ]
 
 const MODULE_EXPORTS = [
+  AnalyticsAlertsService,
   MODERN_ADMIN,
   MODERN_ADMIN_OPTIONS,
   MODERN_ADMIN_API_KEY_SERVICE,
@@ -345,15 +392,21 @@ const MODULE_EXPORTS = [
 @Module({})
 export class ModernAdminModule {
   static forRoot(options: ModernAdminModuleOptions): DynamicModule {
-    const aiEnabled = options.aiAssistant !== undefined
+    const aiEnabled = options.aiAssistant !== undefined && !options.tenancy
     const bullQueueEnabled = !options.aiAssistant?.queue?.dispatcher
-    const admin = new ModernAdmin({ ...options, features: deriveFeatures(options) })
+    const exportEnabled = options.dataTransfer?.export !== undefined
+    const bulkEditEnabled = options.dataTransfer?.bulkEdit !== undefined
+    assertBulkEditOptions(options)
+    const admin = new ModernAdmin({
+      ...options,
+      features: deriveFeatures(options),
+    })
     return {
       module: ModernAdminModule,
       global: options.global ?? false,
-      imports: buildImports(aiEnabled, bullQueueEnabled),
-      controllers: buildControllers(aiEnabled),
-      providers: buildProviders(aiEnabled, bullQueueEnabled, [
+      imports: buildImports(aiEnabled, bullQueueEnabled, exportEnabled, bulkEditEnabled),
+      controllers: buildControllers(aiEnabled, exportEnabled, bulkEditEnabled),
+      providers: buildProviders(aiEnabled, bullQueueEnabled, exportEnabled, bulkEditEnabled, [
         { provide: MODERN_ADMIN_OPTIONS, useValue: options },
         { provide: MODERN_ADMIN, useValue: admin },
       ]),
@@ -430,15 +483,24 @@ export class ModernAdminModule {
     aiAssistant?: boolean
     /** Queue driver used for the assistant. Defaults to the built-in BullMQ adapter. */
     aiAssistantQueue?: 'bullmq' | 'external'
+    /** Register the export worker when the async factory configures background exports. */
+    backgroundExport?: boolean
+    /** Register the bulk-edit worker for the async factory. */
+    bulkEdit?: boolean
   }): DynamicModule {
     const aiEnabled = opts.aiAssistant ?? false
     const bullQueueEnabled = opts.aiAssistantQueue !== 'external'
+    const exportEnabled = opts.backgroundExport ?? false
+    const bulkEditEnabled = opts.bulkEdit ?? false
     return {
       module: ModernAdminModule,
       global: opts.global ?? false,
-      imports: [...buildImports(aiEnabled, bullQueueEnabled), ...(opts.imports ?? [])],
-      controllers: buildControllers(aiEnabled),
-      providers: buildProviders(aiEnabled, bullQueueEnabled, [
+      imports: [
+        ...buildImports(aiEnabled, bullQueueEnabled, exportEnabled, bulkEditEnabled),
+        ...(opts.imports ?? []),
+      ],
+      controllers: buildControllers(aiEnabled, exportEnabled, bulkEditEnabled),
+      providers: buildProviders(aiEnabled, bullQueueEnabled, exportEnabled, bulkEditEnabled, [
         {
           provide: MODERN_ADMIN_OPTIONS,
           useFactory: opts.useFactory,
@@ -447,9 +509,26 @@ export class ModernAdminModule {
         {
           provide: MODERN_ADMIN,
           useFactory: (resolved: ModernAdminModuleOptions) => {
+            if (resolved.tenancy && aiEnabled) {
+              throw new Error('AI assistant requires a tenant-aware worker and task store')
+            }
             assertAiAssistantAgreement(aiEnabled, resolved)
             assertAiQueueAgreement(aiEnabled, bullQueueEnabled, resolved)
-            return new ModernAdmin({ ...resolved, features: deriveFeatures(resolved) })
+            if (exportEnabled !== (resolved.dataTransfer?.export !== undefined)) {
+              throw new Error(
+                'ModernAdminModule.forRootAsync backgroundExport must match dataTransfer.export',
+              )
+            }
+            if (bulkEditEnabled !== (resolved.dataTransfer?.bulkEdit !== undefined)) {
+              throw new Error(
+                'ModernAdminModule.forRootAsync bulkEdit must match dataTransfer.bulkEdit',
+              )
+            }
+            assertBulkEditOptions(resolved)
+            return new ModernAdmin({
+              ...resolved,
+              features: deriveFeatures(resolved),
+            })
           },
           inject: [MODERN_ADMIN_OPTIONS],
         },
@@ -512,4 +591,15 @@ function assertAiAssistantAgreement(aiEnabled: boolean, resolved: ModernAdminMod
           resolved.serverLocales,
         ),
   )
+}
+
+function assertBulkEditOptions(options: ModernAdminModuleOptions) {
+  const transfer = options.dataTransfer
+  if (
+    transfer?.bulkEdit &&
+    !transfer.bulkEdit.resolveCurrentAdmin &&
+    !transfer.export?.resolveCurrentAdmin
+  ) {
+    throw new Error('Bulk edit requires a current admin resolver')
+  }
 }

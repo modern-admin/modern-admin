@@ -96,6 +96,13 @@ describe('recordsToJson', () => {
     expect(JSON.parse(out)).toEqual([{ id: '1', name: 'Alice' }])
   })
 
+  it('keeps exports parseable when callers pass legacy query metadata', () => {
+    const rows = [rec('1', { name: 'Alice' })]
+    const options = { query: { page: 1 } }
+    expect(JSON.parse(recordsToJson(rows, options))).toEqual([{ id: '1', name: 'Alice' }])
+    expect(recordsToCsv(rows, options).replace(/^\uFEFF/, '')).toBe('name\r\nAlice')
+  })
+
   it('restricts keys to the given properties', () => {
     const out = recordsToJson([rec('1', { name: 'Alice', secret: 'x' })], {
       properties: [prop('name')],

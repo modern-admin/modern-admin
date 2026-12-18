@@ -36,6 +36,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  type PgColumn,
   text,
   timestamp,
   unique,
@@ -197,29 +198,28 @@ export const maRole = pgTable('ma_role', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })
 
-export const maLog = pgTable(
-  'ma_log',
-  {
-    id: uuid('id').primaryKey().defaultRandom(),
-    resourceId: text('resource_id').notNull(),
-    action: text('action').notNull(),
-    recordId: text('record_id'),
-    recordIds: jsonb('record_ids'),
-    userId: text('user_id'),
-    payload: jsonb('payload'),
-    result: jsonb('result'),
-    /** Unix-ms timestamp captured at the after-hook. */
-    at: bigint('at', { mode: 'number' }).notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  },
-  (t) => ({
-    resourceActionIdx: index('ma_log_resource_action_idx').on(t.resourceId, t.action),
-    userIdx: index('ma_log_user_idx').on(t.userId),
-    createdAtIdx: index('ma_log_created_at_idx').on(t.createdAt),
-  }),
-)
+const logColumns = () => ({
+  id: uuid('id').primaryKey().defaultRandom(),
+  resourceId: text('resource_id').notNull(),
+  action: text('action').notNull(),
+  recordId: text('record_id'),
+  recordIds: jsonb('record_ids'),
+  userId: text('user_id'),
+  payload: jsonb('payload'),
+  result: jsonb('result'),
+  /** Unix-ms timestamp captured at the after-hook. */
+  at: bigint('at', { mode: 'number' }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+})
+const logIndexes = (t: Record<'resourceId' | 'action' | 'userId' | 'createdAt', PgColumn>) => [
+  index('ma_log_resource_action_idx').on(t.resourceId, t.action),
+  index('ma_log_user_idx').on(t.userId),
+  index('ma_log_created_at_idx').on(t.createdAt),
+]
 
-export const maWebhook = pgTable('ma_webhook', {
+export const maLog = pgTable('ma_log', logColumns(), (t) => logIndexes(t))
+
+const webhookColumns = () => ({
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
   url: text('url').notNull(),
@@ -239,6 +239,8 @@ export const maWebhook = pgTable('ma_webhook', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 })
+
+export const maWebhook = pgTable('ma_webhook', webhookColumns())
 
 export const maWebhookDelivery = pgTable(
   'ma_webhook_delivery',
@@ -429,6 +431,26 @@ export const systemTables = {
   maCache,
 } as const
 
+/**
+ * Opt-in schema for hosts that persist organization audit logs and webhooks.
+ * Use its tables for both migrations and setupDrizzleSystem.
+ */
+export function tenantSystemTables() {
+  return {
+    ...systemTables,
+    maLog: pgTable('ma_log', { ...logColumns(), tenantId: text('tenant_id') }, (t) => [
+      ...logIndexes(t),
+      index('ma_log_tenant_cursor_idx').on(t.tenantId, t.at, t.id),
+    ]),
+    maWebhook: pgTable('ma_webhook', { ...webhookColumns(), tenantId: text('tenant_id') }, (t) => [
+      index('ma_webhook_tenant_created_idx').on(t.tenantId, t.createdAt),
+    ]),
+  }
+}
+
 type AnalyticsTables = 'maAnalyticsRollup' | 'maAnalyticsState'
-export type SystemTables = Omit<typeof systemTables, AnalyticsTables> &
-  Partial<Pick<typeof systemTables, AnalyticsTables>>
+export type SystemTables = Omit<typeof systemTables, AnalyticsTables | 'maLog' | 'maWebhook'> &
+  Partial<Pick<typeof systemTables, AnalyticsTables>> & {
+    maLog: typeof maLog | ReturnType<typeof tenantSystemTables>['maLog']
+    maWebhook: typeof maWebhook | ReturnType<typeof tenantSystemTables>['maWebhook']
+  }

@@ -74,7 +74,7 @@ export class BaseRecord {
     try {
       const id = this.id()
       const next = id
-        ? await this.resource.update(id, this.params)
+        ? await this.resource.update(id, this.resource.recordSaveParams(this.params))
         : await this.resource.create(this.params)
       this.storeParams(next)
       this.errors = {}
@@ -120,6 +120,13 @@ export class BaseRecord {
     return {
       id: this.id(),
       title: this.title(),
+      ...(this.resource._decorated?.options.optimisticLock
+        ? {
+            version: String(
+              this.get(this.resource._decorated.options.optimisticLock.field) ?? 'unversioned',
+            ),
+          }
+        : {}),
       params: toJsonSafe(unflatten(this.params)) as ParamsType,
       populated,
       errors: this.errors,

@@ -22,6 +22,7 @@ export class PrismaLogStore implements IQueryableLogStore {
         // Prefer the writer-supplied id (UUID v7 from `actionLoggingPlugin`)
         // so React lists keyed on `entry.id` line up with the persisted row.
         id: entry.id ?? uuidv7(),
+        ...(entry.tenantId ? { tenantId: entry.tenantId } : {}),
         resourceId: entry.resourceId,
         action: entry.action,
         recordId: entry.recordId ?? null,
@@ -36,6 +37,7 @@ export class PrismaLogStore implements IQueryableLogStore {
 
   async list(filter: Parameters<IQueryableLogStore['list']>[0] = {}): Promise<ActionLogEntry[]> {
     const where: Record<string, unknown> = {}
+    if (filter.tenantId) where.tenantId = filter.tenantId
     if (filter.resourceId) where['resourceId'] = filter.resourceId
     if (filter.recordId) where['recordId'] = filter.recordId
     if (filter.userId) where['userId'] = filter.userId

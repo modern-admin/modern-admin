@@ -12,7 +12,7 @@
 import { mkdir, writeFile, unlink } from 'node:fs/promises'
 import { extname, dirname } from 'node:path'
 import { uuidv7 } from '@modern-admin/core'
-import { resolveWithinDir } from '../path-safety.js'
+import { isUnsafeKey, resolveWithinDir } from '../path-safety.js'
 import type { IUploadProvider, UploadedFile } from '../types.js'
 
 export interface LocalUploadOptions {
@@ -52,6 +52,7 @@ export class LocalUploadProvider implements IUploadProvider {
   }
 
   async delete(key: string): Promise<void> {
+    if (isUnsafeKey(key)) return
     let dest: string
     try {
       // Refuse to unlink anything outside uploadDir — a `type: 'file'` value

@@ -14,6 +14,7 @@ const REALTIME_EVENT = 'modernAdmin:realtime'
 const REALTIME_NAMESPACE = '/admin/realtime'
 
 export interface SocketRealtimeOptions {
+  organizationId?: string
   /** Absolute API origin (AdminClient's `baseUrl`); '' = same origin. */
   baseUrl?: string
   /** Forward cookies on the handshake (Better Auth sessions). */
@@ -31,6 +32,7 @@ export function createSocketRealtimeSubscriber(
   return (handler) => {
     const socket = io(`${options.baseUrl ?? ''}${REALTIME_NAMESPACE}`, {
       withCredentials: options.withCredentials ?? true,
+      ...(options.organizationId ? { auth: { tenantId: options.organizationId } } : {}),
       // Long-polling fallback stays enabled (socket.io default) so the
       // bridge works behind proxies that block WebSocket upgrades.
     })

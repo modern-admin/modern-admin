@@ -51,6 +51,7 @@ import {
   ReferenceMultiCombobox,
 } from './reference.js'
 import { ReferenceMultiTableDialog } from './components/reference-multi-table-dialog.js'
+import { MediaLibraryDialog } from './components/media-library-dialog.js'
 import { useResource } from './hooks.js'
 
 // The tiptap-based editor lives in its own async chunk (see heavy-fields.ts)
@@ -524,6 +525,7 @@ interface FilePropertyEditorProps {
   onChange(next: unknown): void
   disabled?: boolean
   resourceId?: string
+  recordId?: string
   invalid?: boolean
   describedBy?: string
   /** Focus target for react-hook-form — the dropzone button. */
@@ -558,6 +560,7 @@ function FilePropertyEditor({
   onChange,
   disabled,
   resourceId,
+  recordId,
   invalid,
   describedBy,
   editorRef,
@@ -688,6 +691,29 @@ function FilePropertyEditor({
   }
 
   const stillUploading = pending.some((p) => p.status !== 'error')
+  const library =
+    property.custom?.uploadMediaLibrary && resourceId && client.mediaLibrary ? (
+      <MediaLibraryDialog
+        api={client.mediaLibrary}
+        target={{ resourceId, field: property.path, recordId }}
+        selectedKeys={currentKeys}
+        accept={accept}
+        disabled={disabled || stillUploading}
+        onSelect={(file) => {
+          setUploadedUrls((urls) => ({ ...urls, [file.key]: file.url }))
+          setUploadError(null)
+          if (isArray) {
+            if (currentKeysRef.current.includes(file.key)) return
+            currentKeysRef.current = [...currentKeysRef.current, file.key]
+            onChange(currentKeysRef.current)
+          } else {
+            for (const old of currentKeysRef.current) cancelIfPending(old)
+            currentKeysRef.current = [file.key]
+            onChange(file.key)
+          }
+        }}
+      />
+    ) : null
 
   if (isArray) {
     const items = currentKeys.map((key) => ({
@@ -702,31 +728,34 @@ function FilePropertyEditor({
       error: p.error,
     }))
     return (
-      <MultiFileInput
-        items={items}
-        pendingItems={pendingItems}
-        accept={accept}
-        error={uploadError ?? undefined}
-        disabled={disabled}
-        invalid={invalid}
-        aria-describedby={describedBy}
-        ref={editorRef}
-        labels={{
-          chooseFiles: t('common:chooseFiles'),
-          dragAndDrop: t('common:dragAndDrop'),
-          chooseLink: t('common:chooseAFile'),
-          addMoreLink: t('common:addMoreFiles'),
-          uploading: t('common:uploading'),
-          removeFile: t('common:removeFile'),
-          uploadFailed: t('common:uploadFailed'),
-          dismiss: t('common:dismiss'),
-        }}
-        onFilesSelect={(files) => {
-          void startUploads(files)
-        }}
-        onRemove={removeAt}
-        onPendingDismiss={dismissPending}
-      />
+      <>
+        <MultiFileInput
+          items={items}
+          pendingItems={pendingItems}
+          accept={accept}
+          error={uploadError ?? undefined}
+          disabled={disabled}
+          invalid={invalid}
+          aria-describedby={describedBy}
+          ref={editorRef}
+          labels={{
+            chooseFiles: t('common:chooseFiles'),
+            dragAndDrop: t('common:dragAndDrop'),
+            chooseLink: t('common:chooseAFile'),
+            addMoreLink: t('common:addMoreFiles'),
+            uploading: t('common:uploading'),
+            removeFile: t('common:removeFile'),
+            uploadFailed: t('common:uploadFailed'),
+            dismiss: t('common:dismiss'),
+          }}
+          onFilesSelect={(files) => {
+            void startUploads(files)
+          }}
+          onRemove={removeAt}
+          onPendingDismiss={dismissPending}
+        />
+        {library}
+      </>
     )
   }
 
@@ -739,31 +768,34 @@ function FilePropertyEditor({
     pending.find((p) => p.status === 'uploading') ?? pending.find((p) => p.status === 'queued')
   const erroredPending = pending.find((p) => p.status === 'error')
   return (
-    <FileInput
-      value={storedKey}
-      previewUrl={previewUrl}
-      accept={accept}
-      uploading={stillUploading}
-      uploadProgress={activePending?.progress}
-      uploadingName={activePending?.name}
-      error={uploadError ?? erroredPending?.error ?? undefined}
-      disabled={disabled}
-      invalid={invalid}
-      aria-describedby={describedBy}
-      ref={editorRef}
-      labels={{
-        chooseFile: t('common:chooseFile'),
-        dragAndDrop: t('common:dragAndDrop'),
-        chooseAFile: t('common:chooseAFile'),
-        uploading: t('common:uploading'),
-        uploadingFile: t('common:uploadingFile'),
-        removeFile: t('common:removeFile'),
-      }}
-      onFileSelect={(f) => {
-        void startUploads([f])
-      }}
-      onRemove={() => removeAt(0)}
-    />
+    <>
+      <FileInput
+        value={storedKey}
+        previewUrl={previewUrl}
+        accept={accept}
+        uploading={stillUploading}
+        uploadProgress={activePending?.progress}
+        uploadingName={activePending?.name}
+        error={uploadError ?? erroredPending?.error ?? undefined}
+        disabled={disabled}
+        invalid={invalid}
+        aria-describedby={describedBy}
+        ref={editorRef}
+        labels={{
+          chooseFile: t('common:chooseFile'),
+          dragAndDrop: t('common:dragAndDrop'),
+          chooseAFile: t('common:chooseAFile'),
+          uploading: t('common:uploading'),
+          uploadingFile: t('common:uploadingFile'),
+          removeFile: t('common:removeFile'),
+        }}
+        onFileSelect={(f) => {
+          void startUploads([f])
+        }}
+        onRemove={() => removeAt(0)}
+      />
+      {library}
+    </>
   )
 }
 
@@ -1047,6 +1079,7 @@ export function PropertyEditor({
   onChange,
   disabled,
   resourceId,
+  recordId,
   id,
   describedBy,
   invalid,
@@ -1349,6 +1382,7 @@ export function PropertyEditor({
             onChange={onChange}
             disabled={disabled}
             resourceId={resourceId}
+            recordId={recordId}
             invalid={invalid}
             describedBy={describedBy}
             editorRef={ref}

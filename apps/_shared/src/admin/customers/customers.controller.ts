@@ -28,6 +28,7 @@ import type { CustomerRow } from '../types.js'
 
 @AdminResource({
   source: () => adminSource('customers'),
+  views: { kanban: { groupBy: 'tier', allowMove: true } },
   navigation: { icon: 'Users', group: 'Customers' },
   relatedResources: [
     { resourceId: 'posts', foreignKey: 'authorId' },

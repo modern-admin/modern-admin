@@ -2,7 +2,7 @@ import { Filter } from '../../filter/filter.js'
 import type { BaseRecord } from '../../adapters'
 import type { PropertyDecorator } from '../../decorators/property-decorator.js'
 import { listTag } from '../cache-runtime.js'
-import { searchCacheKey } from '../cache-keys.js'
+import { actionCacheKey, searchCacheKey } from '../cache-keys.js'
 import { resolveResourceCacheConfig } from '../../decorators/cache-config.js'
 import type { Action, ActionContext, ActionRequest, ListActionResponse } from '../action.js'
 
@@ -127,17 +127,23 @@ const handler = async (
     }
   }
 
-  const cacheKey = searchCacheKey(resource.id(), query)
+  const resourceId = context.tenant ? resource.decorate().id : resource.id()
+  const cacheKey = searchCacheKey(resourceId, query)
   const cfg = resolveResourceCacheConfig(resource.decorate().options, 'search')
 
   return cacheRuntime.read<ListActionResponse>(
-    cacheKey,
+    actionCacheKey(context, cacheKey),
     {
-      enabled: cfg.enabled,
+      enabled:
+        cfg.enabled &&
+        (!context.tenant ||
+          !resource
+            .decorate()
+            .properties.some((property) => typeof property.options.isAccessible === 'function')),
       ttl: cfg.ttl,
       jitterRatio: cfg.jitterRatio,
       crossReplicaLock: cfg.crossReplicaLock,
-      tags: [listTag(resource.id())],
+      tags: context.admin.actionCacheTags(context, [listTag(resourceId)]),
     },
     async () => {
       const { titlePath, fields } = collectSearchableFields(context)

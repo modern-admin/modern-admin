@@ -108,7 +108,9 @@ export class ModernAdminCacheInterceptor implements NestInterceptor {
       if (typeof res?.setHeader === 'function') res.setHeader(CACHE_HEADER, value)
     }
 
-    if (req.method !== 'GET') {
+    const tenant = this.admin.tenantContext(req.currentAdmin)
+    if (this.admin.options.tenancy) res?.setHeader?.('Cache-Control', 'private, no-store')
+    if (req.method !== 'GET' || (this.admin.options.tenancy && !tenant)) {
       setHeader('BYPASS')
       return next.handle()
     }
@@ -133,12 +135,16 @@ export class ModernAdminCacheInterceptor implements NestInterceptor {
     // — the underlying controller will handle the 404 path itself.
     let cfg: { enabled: boolean; ttl: number; jitterRatio: number; crossReplicaLock: boolean }
     try {
-      const resource = this.admin.findResource(resourceId)
+      const resource = this.admin.resourceForPrincipal(resourceId, req.currentAdmin)
       const decorator = resource.decorate()
       cfg = resolveResourceCacheConfig(decorator.options, 'http')
       // Dotted predicates can depend on data and permissions several resources
       // away. Do not replay an HTTP body without re-running that chain.
       const url = new URL(req.originalUrl, 'http://modern-admin.local')
+      if (url.searchParams.has('presentation') || url.searchParams.has('calendarWindow[from]')) {
+        setHeader('BYPASS')
+        return next.handle()
+      }
       const criterionMembers = new Set(['operator', 'value', 'values', 'from', 'to'])
       const hasRelationFilters = [...url.searchParams.keys()].some((key) => {
         const match = /^filters\[([^\]]+)\](?:\[([^\]]+)\])?/.exec(key)
@@ -151,6 +157,22 @@ export class ModernAdminCacheInterceptor implements NestInterceptor {
       }
       const actionName = req.params.recordId ? 'show' : 'list'
       const action = decorator.getAction(actionName)?.merged
+      if (
+        tenant &&
+        (!url.pathname.endsWith('/actions/' + actionName) ||
+          action?.before ||
+          action?.after ||
+          (actionName === 'list' &&
+            decorator.properties.some(
+              (property) =>
+                property.property.isStored() &&
+                !property.isArray() &&
+                property.reference() !== null,
+            )))
+      ) {
+        setHeader('BYPASS')
+        return next.handle()
+      }
       // Before hooks can add relation predicates absent from the URL. Their
       // dependencies and access checks must run again on every list request.
       const hasListBeforeHooks =
@@ -180,7 +202,7 @@ export class ModernAdminCacheInterceptor implements NestInterceptor {
     const tags = recordId
       ? [recordTag(resourceId, recordId), recordsTag(resourceId)]
       : [listTag(resourceId)]
-    if (this.admin.options.rolesResourceId) {
+    if (this.admin.options.rolesResourceId && !tenant) {
       tags.push(rolePermissionsTag())
       if (req.currentAdmin?.role) tags.push(rolePermissionsTag(String(req.currentAdmin.role)))
     }
@@ -194,13 +216,13 @@ export class ModernAdminCacheInterceptor implements NestInterceptor {
     return defer(() =>
       from(
         this.admin.cacheRuntime.read(
-          key,
+          tenant ? this.admin.tenantCacheKey(key, req.currentAdmin, tenant) : key,
           {
             enabled: true,
             ttl: cfg.ttl,
             jitterRatio: cfg.jitterRatio,
             crossReplicaLock: cfg.crossReplicaLock,
-            tags,
+            tags: this.admin.tenantReadTags(tags, tenant),
             refresh: wantsRevalidation(req.headers),
             onStatus: (status) =>
               setHeader(status.toUpperCase() as 'HIT' | 'MISS' | 'BYPASS' | 'REVALIDATED'),

@@ -64,12 +64,14 @@ const productKeyer =
       properties: {
         thumbnail: {
           provider: productProvider,
+          mediaLibrary: 'catalog',
           mimeTypes: ['image/*'],
           maxSize: 10 * 1024 * 1024,
           uploadPath: productKeyer('thumbnails'),
         },
         gallery: {
           provider: productProvider,
+          mediaLibrary: 'catalog',
           isArray: true,
           mimeTypes: ['image/*'],
           maxSize: 10 * 1024 * 1024,

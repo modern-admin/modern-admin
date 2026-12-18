@@ -6,7 +6,13 @@
 // visibility, plus a paginator with page-size selector.
 
 import * as React from 'react'
-import type { FilterCriterion, FilterInput, FilterMap } from '@modern-admin/core'
+import { useQueryClient } from '@tanstack/react-query'
+import {
+  stableCacheStringify,
+  type FilterCriterion,
+  type FilterInput,
+  type FilterMap,
+} from '@modern-admin/core'
 import {
   columnFilteringFeature,
   columnResizingFeature,
@@ -39,6 +45,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -93,6 +100,7 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Upload,
   X,
   Zap,
 } from 'lucide-react'
@@ -100,6 +108,7 @@ import {
   useBulkDeleteRecords,
   useDeleteRecord,
   useDistinctValues,
+  useFeatures,
   useInvokeBulkAction,
   useInvokeRecordAction,
   useInvokeResourceAction,
@@ -122,6 +131,14 @@ import { useNotify } from '../notify.js'
 import { useDialogs } from '../dialogs.js'
 import { useHotkey } from '../use-hotkey.js'
 import { homeCrumb, PageBreadcrumbs } from '../breadcrumbs.js'
+import { useAdminClient } from '../provider.js'
+import { RecycleBinDialog } from '../components/recycle-bin-dialog.js'
+import { ResourceCalendar } from './resource-calendar.js'
+import { ResourceKanban } from './resource-kanban.js'
+import { dateKey } from './resource-calendar-dates.js'
+import { viewRecordsKey } from './resource-view-records.js'
+import { BulkEditDialog } from './bulk-edit-dialog.js'
+import { CsvImportDialog } from './csv-import-dialog.js'
 import { ExportDialog } from './export-dialog.js'
 import {
   ALL_DATE_OPS,
@@ -165,6 +182,8 @@ import type {
 import { confirmGuard } from '../action-guard.js'
 import { showActionNotice } from '../action-notice.js'
 import { hasActionComponent, useActionLauncher } from '../action-launcher.js'
+
+import { ColumnOrderDialog, SavedViewsMenu, useSavedViews } from '../components/saved-views.js'
 
 const LIST_TABLE_FEATURES = tableFeatures({
   columnFilteringFeature,
@@ -378,6 +397,7 @@ export function ResourceListPage({
   embedPadding = true,
 }: ResourceListPageProps): React.ReactElement {
   const resource = useResource(resourceId)
+  const queryClient = useQueryClient()
   const navigate = useNavigate()
   const openInNewTab = useOpenInNewTab()
   const route = useRoute()
@@ -400,8 +420,8 @@ export function ResourceListPage({
     for (const id of controlledSelectedIds!) next[id] = true
     return next
   }, [isSelectionControlled, controlledSelectedIds])
-  const rowSelection = isSelectionControlled ? controlledRowSelection : internalRowSelection
-  const setRowSelection = React.useCallback(
+  const explicitRowSelection = isSelectionControlled ? controlledRowSelection : internalRowSelection
+  const setExplicitRowSelection = React.useCallback(
     (updater: RowSelectionState | ((prev: RowSelectionState) => RowSelectionState)) => {
       if (isSelectionControlled) {
         const prev = controlledRowSelection
@@ -418,6 +438,25 @@ export function ResourceListPage({
   )
 
   const isControlled = controlledQuery !== undefined && onQueryChange !== undefined
+  const standalone = !isControlled && route.name === 'list' && route.resourceId === resourceId
+  const adminFeatures = useFeatures()
+  const client = useAdminClient()
+  const canBulkEdit = Boolean(
+    standalone &&
+    !isSelectionControlled &&
+    (features?.bulk ?? true) &&
+    client.bulkEdit &&
+    adminFeatures.bulkEditResources?.includes(resourceId) &&
+    resource?.actions.some((action) => action.name === 'edit'),
+  )
+  const [allMatches, setAllMatches] = React.useState<{ scope: string; excluded: Set<string> }>()
+  const canImport = Boolean(
+    standalone &&
+    client.csvImportOptions &&
+    client.csvImport &&
+    adminFeatures.csvImportResources?.includes(resourceId) &&
+    isActionAllowedForResource('new', resource),
+  )
   const f = React.useMemo(
     () => ({
       breadcrumbs: features?.breadcrumbs ?? true,
@@ -431,24 +470,60 @@ export function ResourceListPage({
       // none of them, the checkboxes and the selection bar would only lead to
       // a 403, so the whole surface goes away with them.
       bulk:
-        (features?.bulk ?? true) && (resource?.actions ?? []).some((a) => a.actionType === 'bulk'),
+        (features?.bulk ?? true) &&
+        (canBulkEdit || (resource?.actions ?? []).some((a) => a.actionType === 'bulk')),
       bulkDelete: isActionAllowedForResource('bulkDelete', resource, 'bulk'),
       actions: features?.actions ?? true,
       headerFilters: features?.headerFilters ?? true,
       card: features?.card ?? true,
     }),
-    [features, resource],
+    [canBulkEdit, features, resource],
   )
+
+  const viewId = standalone && route.name === 'list' ? route.viewId : undefined
+  const savedViews = useSavedViews(resourceId, standalone, viewId)
+  const selectedView = savedViews.data?.views.find((view) => view.id === viewId)
+  const savedSettings = selectedView?.settings
+  const viewLoading = Boolean(viewId && savedViews.supported && savedViews.isPending)
+  const needSavedView = Boolean(viewId && (!savedSettings || viewLoading || savedViews.isError))
+  const layoutKey = viewId ?? resourceId
+  const [layout, setLayout] = React.useState<{
+    key: string
+    order?: string[]
+    visibility?: ColumnVisibilityState
+  }>()
+  const localLayout = layout?.key === layoutKey ? layout : undefined
+  const columnOrder = localLayout?.order ?? savedSettings?.columnOrder
+  const selectView = (id?: string) => {
+    setLayout(undefined)
+    setInternalRowSelection({})
+    setAllMatches(undefined)
+    navigate({ name: 'list', resourceId, viewId: id })
+  }
 
   // ── URL-driven (or prop-driven) query state ──
   // In standalone mode, filters/page/perPage/sortBy/direction live in the URL
   // hash (`?page=2&perPage=50&sortBy=name&direction=asc&filters[email]=ada`)
   // so they survive refresh, back, and link sharing. In embedded mode, the
   // parent component owns the same state shape and passes it via `query`.
-  const urlQuery = React.useMemo<ListQueryState>(
-    () => (isControlled ? (controlledQuery ?? {}) : (route.name === 'list' && route.query) || {}),
-    [isControlled, controlledQuery, route],
-  )
+  const urlQuery = React.useMemo<ListQueryState>(() => {
+    if (isControlled) return controlledQuery ?? {}
+    if (route.name !== 'list' || route.resourceId !== resourceId) return {}
+    if (route.query) return route.query
+    if (!savedSettings) return {}
+    const { filters, perPage, sortBy, direction, presentation } = savedSettings
+    return { filters, perPage, sortBy, direction, presentation }
+  }, [isControlled, controlledQuery, route, resourceId, savedSettings])
+
+  const kanban = standalone ? resource?.views?.kanban : undefined
+  const calendar = standalone ? resource?.views?.calendar : undefined
+  const presentation =
+    urlQuery.presentation === 'kanban' && kanban
+      ? 'kanban'
+      : urlQuery.presentation === 'calendar' && calendar
+        ? 'calendar'
+        : 'table'
+  const alternate = presentation !== 'table'
 
   const sorting = React.useMemo<SortingState>(
     () => (urlQuery.sortBy ? [{ id: urlQuery.sortBy, desc: urlQuery.direction === 'desc' }] : []),
@@ -469,7 +544,18 @@ export function ResourceListPage({
     [urlQuery.page, urlQuery.perPage],
   )
 
-  const [columnVisibility, setColumnVisibility] = React.useState<ColumnVisibilityState>({})
+  const columnVisibility = React.useMemo<ColumnVisibilityState>(
+    () =>
+      localLayout?.visibility ??
+      Object.fromEntries((savedSettings?.hiddenColumns ?? []).map((path) => [path, false])),
+    [localLayout?.visibility, savedSettings],
+  )
+  const setColumnVisibility = (
+    updater: ColumnVisibilityState | ((state: ColumnVisibilityState) => ColumnVisibilityState),
+  ) => {
+    const visibility = typeof updater === 'function' ? updater(columnVisibility) : updater
+    setLayout({ ...localLayout, key: layoutKey, visibility })
+  }
   const [columnSizing, setColumnSizing] = React.useState<ColumnSizingState>(() =>
     loadColumnSizing(resourceId),
   )
@@ -542,6 +628,8 @@ export function ResourceListPage({
       if (merged.perPage && merged.perPage !== 20) next.perPage = merged.perPage
       if (merged.sortBy) next.sortBy = merged.sortBy
       if (merged.direction) next.direction = merged.direction
+      if (merged.presentation) next.presentation = merged.presentation
+      if (merged.month) next.month = merged.month
       if (merged.filters && Object.keys(merged.filters).length > 0) next.filters = merged.filters
       if (isControlled) {
         onQueryChange!(next)
@@ -550,10 +638,10 @@ export function ResourceListPage({
       navigate({
         name: 'list',
         resourceId,
-        ...(Object.keys(next).length > 0 ? { query: next } : {}),
+        ...(viewId ? { viewId, query: next } : Object.keys(next).length > 0 ? { query: next } : {}),
       })
     },
-    [isControlled, onQueryChange, navigate, resourceId, urlQuery],
+    [isControlled, onQueryChange, navigate, resourceId, urlQuery, viewId],
   )
 
   const handleSortingChange = React.useCallback(
@@ -644,22 +732,62 @@ export function ResourceListPage({
     lockedFilters,
   ])
 
-  const records = useRecords(resourceId, query)
+  const records = useRecords(resourceId, query, {
+    enabled: !needSavedView && !alternate,
+    keepPrevious: !viewId,
+  })
+  const matchScope = stableCacheStringify([resourceId, viewId, query.filters])
+  const excluded = canBulkEdit && allMatches?.scope === matchScope ? allMatches.excluded : undefined
+  const pageRecords = records.data?.records
+  const rowSelection = React.useMemo<RowSelectionState>(() => {
+    if (!excluded) return explicitRowSelection
+    return Object.fromEntries(
+      (pageRecords ?? []).filter((row) => !excluded.has(row.id)).map((row) => [row.id, true]),
+    )
+  }, [excluded, explicitRowSelection, pageRecords])
+  const setRowSelection = React.useCallback(
+    (updater: RowSelectionState | ((prev: RowSelectionState) => RowSelectionState)) => {
+      if (!excluded) {
+        setExplicitRowSelection(updater)
+        return
+      }
+      const next = typeof updater === 'function' ? updater(rowSelection) : updater
+      const nextExcluded = new Set(excluded)
+      for (const row of pageRecords ?? []) {
+        if (next[row.id]) nextExcluded.delete(row.id)
+        else nextExcluded.add(row.id)
+      }
+      setAllMatches({ scope: matchScope, excluded: nextExcluded })
+    },
+    [excluded, matchScope, pageRecords, rowSelection, setExplicitRowSelection],
+  )
+  const clearSelection = () => {
+    setAllMatches(undefined)
+    setExplicitRowSelection({})
+  }
+
   // Refresh means "show me what the database holds now" — the request
   // carries `Cache-Control: no-cache` so the server reads past its own
   // caches and busts them when the rows turn out to have changed.
-  const refreshRecords = useRefreshRecords(resourceId, query)
+  const refreshTable = useRefreshRecords(resourceId, query)
+  const refreshRecords = () =>
+    alternate
+      ? queryClient.invalidateQueries({ queryKey: viewRecordsKey(resourceId) })
+      : refreshTable()
 
   const visible = React.useMemo<PropertyJSON[]>(() => {
     const all = resource
       ? visibleRecordProperties(resource.properties, 'list', resource.propertyOrder?.list)
       : []
-    // Drop columns pinned by lockedFilters — they're identical for every row.
-    if (lockedFilters && Object.keys(lockedFilters).length > 0) {
-      return all.filter((p) => !(p.path in lockedFilters))
-    }
-    return all
-  }, [resource, lockedFilters])
+    const visible = lockedFilters ? all.filter((p) => !(p.path in lockedFilters)) : all
+    if (!columnOrder?.length) return visible
+    const positions = new Map(columnOrder.map((path, index) => [path, index]))
+    return visible.sort(
+      (left, right) =>
+        (positions.get(left.path) ?? visible.length) -
+        (positions.get(right.path) ?? visible.length),
+    )
+  }, [resource, lockedFilters, columnOrder])
 
   // The filter panel has its own view — `filterProperties` (whitelist + order)
   // or, absent that, every property whose `isVisible.filter` holds. Feeding it
@@ -682,6 +810,8 @@ export function ResourceListPage({
   // follow the same view: a column that isn't filterable gets no filter icon.
   const filterablePaths = React.useMemo(() => new Set(filterable.map((p) => p.path)), [filterable])
 
+  const canOpenTrash =
+    standalone && f.actions && resource?.recycleBin && isActionAllowedForResource('trash', resource)
   const { customResourceActions, customRecordActions, customBulkActions } = React.useMemo(() => {
     const builtInActionNames = new Set([
       'list',
@@ -692,6 +822,7 @@ export function ResourceListPage({
       'bulkDelete',
       'search',
       'values',
+      ...(resource?.recycleBin ? ['trash', 'restore'] : []),
     ])
     const actions = resource?.actions ?? []
     return {
@@ -918,7 +1049,10 @@ export function ResourceListPage({
   // Selection lives at the page level (we always know the IDs from rowSelection
   // keys because getRowId returns row.id). The bulk-delete button shows
   // whenever the user has at least one row selected.
-  const selectedIds = React.useMemo(() => Object.keys(rowSelection), [rowSelection])
+  const selectedIds = React.useMemo(
+    () => Object.keys(explicitRowSelection).filter((id) => explicitRowSelection[id]),
+    [explicitRowSelection],
+  )
   const selectedCount = selectedIds.length
   // An empty result set has two flavours. When there are NO active filters the
   // resource is genuinely empty, so we replace the table controls with a
@@ -989,12 +1123,70 @@ export function ResourceListPage({
     )
   }
 
+  const savedViewsMenu = savedViews.supported && (
+    <SavedViewsMenu
+      key={resourceId}
+      resourceId={resourceId}
+      views={savedViews.data?.views ?? []}
+      selected={selectedView}
+      canShare={savedViews.data?.canShare ?? false}
+      canSave={!needSavedView}
+      isPending={savedViews.isPending}
+      isError={savedViews.isError}
+      retry={() => void savedViews.refetch()}
+      select={selectView}
+      readSettings={() => ({
+        filters: urlQuery.filters,
+        ...(presentation !== 'table' ? { presentation } : {}),
+        sortBy: urlQuery.sortBy,
+        direction: urlQuery.direction,
+        perPage: Math.min(200, Math.trunc(pagination.pageSize)),
+        columnOrder: visible.map((property) => property.path),
+        hiddenColumns: visible
+          .filter((property) => columnVisibility[property.path] === false)
+          .map((property) => property.path),
+      })}
+    />
+  )
+
+  if (needSavedView) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>{resource.name}</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col items-start gap-3">
+          {viewLoading ? (
+            <p role="status">{t('common:loading')}</p>
+          ) : (
+            <>
+              <p role="alert">{t('views:unavailable')}</p>
+              <Button variant="outline" onClick={() => selectView()}>
+                {t('views:default')}
+              </Button>
+              {savedViewsMenu}
+            </>
+          )}
+        </CardContent>
+      </Card>
+    )
+  }
+
   const showCustomResourceActions = f.actions && customResourceActions.length > 0
-  const showListControls = !showStandaloneEmptyState
+  const showListControls = alternate || !showStandaloneEmptyState
+  const showExport =
+    f.export && presentation !== 'calendar' && (showListControls || adminFeatures.backgroundExport)
+
   const hasToolbarActions =
+    canOpenTrash ||
+    canImport ||
+    Boolean(kanban || calendar) ||
+    (canBulkEdit && !alternate) ||
+    showExport ||
     f.refresh ||
+    Boolean(savedViewsMenu) ||
     showCustomResourceActions ||
-    (showListControls && (f.filters || f.columns || f.export || f.create))
+    (showListControls && (f.filters || f.columns || f.create))
   const hasHeader =
     f.title || hasToolbarActions || (showListControls && visible.some((p) => p.isSortable))
 
@@ -1051,6 +1243,32 @@ export function ResourceListPage({
                   </TooltipContent>
                 </Tooltip>
               )}
+              {savedViewsMenu}
+              {canOpenTrash && <RecycleBinDialog key={'trash-' + resourceId} resource={resource} />}
+              {(kanban || calendar) && (
+                <Select
+                  value={presentation}
+                  onValueChange={(value) => {
+                    if (value !== 'table' && value !== 'kanban' && value !== 'calendar') return
+                    clearSelection()
+                    updateUrlQuery({ presentation: value, page: 1 })
+                  }}
+                >
+                  <SelectTrigger aria-label={t('recordViews:layout')}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="table">{t('recordViews:table')}</SelectItem>
+                      {kanban && <SelectItem value="kanban">{t('recordViews:kanban')}</SelectItem>}
+                      {calendar && (
+                        <SelectItem value="calendar">{t('recordViews:calendar')}</SelectItem>
+                      )}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              )}
+
               {showListControls && f.filters && (
                 <FilterControl
                   showTrigger
@@ -1061,20 +1279,76 @@ export function ResourceListPage({
                   t={t}
                 />
               )}
-              {showListControls && f.columns && (
-                <ColumnVisibilityMenu table={table} properties={visible} t={t} />
+              {!alternate && showListControls && f.columns && (
+                <ColumnVisibilityMenu
+                  table={table}
+                  properties={visible}
+                  onOrderChange={
+                    standalone
+                      ? (order) => setLayout({ ...localLayout, key: layoutKey, order })
+                      : undefined
+                  }
+                  t={t}
+                />
               )}
-              {showListControls && f.export && (
+              {canBulkEdit && !alternate && (
                 <Button
                   variant="outline"
                   size="sm"
+                  aria-label={t('bulkEdit:title')}
+                  onClick={() =>
+                    dialogs.open({
+                      render: ({ close }) => (
+                        <BulkEditDialog
+                          resource={resource}
+                          filters={query.filters}
+                          selection={
+                            excluded || selectedIds.length === 0
+                              ? { mode: 'all', excludeIds: [...(excluded ?? [])] }
+                              : { mode: 'selected', ids: selectedIds }
+                          }
+                          onClose={() => close()}
+                        />
+                      ),
+                    })
+                  }
+                >
+                  <Pencil data-icon="inline-start" />
+                  <span className="hidden sm:inline">{t('bulkEdit:title')}</span>
+                </Button>
+              )}
+              {canImport && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={t('transfer:import')}
+                  onClick={() =>
+                    dialogs.open({
+                      render: ({ close }) => (
+                        <CsvImportDialog resource={resource} onClose={() => close()} />
+                      ),
+                    })
+                  }
+                >
+                  <Upload data-icon="inline-start" />
+                  <span className="hidden sm:inline">{t('transfer:import')}</span>
+                </Button>
+              )}
+              {showExport && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={t('common:export')}
                   onClick={() =>
                     dialogs.open({
                       render: ({ close }) => (
                         <ExportDialog
                           resourceId={resourceId}
                           resourceLabel={resource.name}
-                          properties={visible}
+                          properties={visible.filter(
+                            (property) => columnVisibility[property.path] !== false,
+                          )}
+                          background={adminFeatures.backgroundExport}
                           query={query}
                           onClose={() => close()}
                         />
@@ -1129,8 +1403,13 @@ export function ResourceListPage({
             </div>
           )}
           {/* Mobile-only sort selector — desktop uses column header clicks */}
-          {showListControls && visible.some((p) => p.isSortable) && (
-            <div className="flex w-full items-center gap-2 sm:hidden">
+          {presentation !== 'calendar' && showListControls && visible.some((p) => p.isSortable) && (
+            <div
+              className={cn(
+                'flex w-full items-center gap-2',
+                presentation === 'table' && 'sm:hidden',
+              )}
+            >
               <ArrowUpDown className="size-4 shrink-0 text-muted-foreground" />
               <Select
                 value={
@@ -1145,7 +1424,7 @@ export function ResourceListPage({
                   handleSortingChange([{ id: v.slice(0, sep), desc: v.slice(sep + 1) === 'desc' }])
                 }}
               >
-                <SelectTrigger className="h-8 flex-1">
+                <SelectTrigger className="h-8 flex-1" aria-label={t('common:sortBy')}>
                   <SelectValue placeholder={t('common:sortBy')} />
                 </SelectTrigger>
                 <SelectContent>
@@ -1166,8 +1445,18 @@ export function ResourceListPage({
           )}
         </HeaderEl>
       )}
-      <ContentEl className="flex flex-1 flex-col gap-2 sm:gap-3">
-        {showStandaloneEmptyState ? (
+      <ContentEl className="flex min-w-0 flex-1 flex-col gap-2 sm:gap-3">
+        {presentation === 'kanban' && kanban ? (
+          <ResourceKanban resource={resource} settings={kanban} query={query} />
+        ) : presentation === 'calendar' && calendar ? (
+          <ResourceCalendar
+            resource={resource}
+            dateProperty={calendar.dateProperty}
+            month={urlQuery.month ?? dateKey(new Date()).slice(0, 7)}
+            onMonthChange={(month) => updateUrlQuery({ month })}
+            query={{ filters: query.filters }}
+          />
+        ) : showStandaloneEmptyState ? (
           <Empty>
             <EmptyHeader>
               <EmptyMedia>
@@ -1211,22 +1500,39 @@ export function ResourceListPage({
             {/* Bulk action bar — only visible when at least one row is selected.
                 Sits above the list so the user can act on the selection without
                 having to scroll. Mirrors a typical email-client multi-select. */}
-            {f.bulk && selectedCount > 0 && (
-              <div className="flex flex-row items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2">
+            {f.bulk && (selectedCount > 0 || excluded) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-primary/30 bg-primary/5 px-3 py-2">
                 <div className="min-w-0 truncate text-sm font-medium">
-                  {t('common:selectedCount', { count: selectedCount })}
+                  {excluded
+                    ? t('bulkEdit:selectedAll', { count: excluded.size })
+                    : t('common:selectedCount', { count: selectedCount })}
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => setRowSelection({})}
+                    aria-label={t('common:clearSelection')}
+                    onClick={clearSelection}
                     disabled={bulkRemove.isPending}
                   >
                     <X className="size-4" />
                     <span className="hidden sm:inline">{t('common:clearSelection')}</span>
                   </Button>
-                  {customBulkActions.length > 0 && (
+                  {canBulkEdit && !excluded && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={records.isFetching}
+                      onClick={() => {
+                        setExplicitRowSelection({})
+                        setAllMatches({ scope: matchScope, excluded: new Set() })
+                      }}
+                    >
+                      {t('bulkEdit:selectAll')}
+                    </Button>
+                  )}
+                  {!excluded && customBulkActions.length > 0 && (
                     <ActionMenu
                       actions={customBulkActions}
                       onAction={async (action) => {
@@ -1261,7 +1567,7 @@ export function ResourceListPage({
                       }
                     />
                   )}
-                  {f.bulkDelete && (
+                  {!excluded && f.bulkDelete && (
                     <Button
                       variant="destructive"
                       size="sm"
@@ -1324,6 +1630,7 @@ export function ResourceListPage({
                       )}
                       resourceId={resourceId}
                       resource={resource}
+                      useVisibleTitle={visible.some((p) => columnVisibility[p.path] === false)}
                       showSelect={showSelectColumn}
                       openTarget={rowTarget(row.original)}
                       selected={row.getIsSelected()}
@@ -1599,7 +1906,7 @@ export function ResourceListPage({
           {inner}
         </div>
       )}
-      {!isEmpty && (
+      {!alternate && !isEmpty && (
         // Standalone page mode: sticky at the page-wrapper level so the
         // paginator pins to the viewport bottom while the user scrolls
         // through the list. The bar extends edge-to-edge via negative
@@ -1798,38 +2105,60 @@ function ColumnVisibilityMenu({
   table,
   properties,
   t,
+  onOrderChange,
 }: {
   table: ListTable
   properties: PropertyJSON[]
+  onOrderChange?: (order: string[]) => void
   t: (key: string, params?: Record<string, string | number>) => string
 }): React.ReactElement {
   const labelMap = new Map(properties.map((p) => [p.path, p.label]))
+  const [ordering, setOrdering] = React.useState(false)
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="outline" size="sm">
-          <SlidersHorizontal className="size-4" />
-          <span className="hidden sm:inline">{t('common:columns')}</span>
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuLabel>{t('common:toggleColumns')}</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {table
-          .getAllColumns()
-          .filter((c) => c.getCanHide())
-          .map((column) => (
-            <DropdownMenuCheckboxItem
-              key={column.id}
-              checked={column.getIsVisible()}
-              onCheckedChange={(v) => column.toggleVisibility(!!v)}
-              onSelect={(e) => e.preventDefault()}
-            >
-              {labelMap.get(column.id) ?? column.id}
-            </DropdownMenuCheckboxItem>
-          ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="outline" size="sm">
+            <SlidersHorizontal className="size-4" />
+            <span className="hidden sm:inline">{t('common:columns')}</span>
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-48">
+          <DropdownMenuLabel>{t('common:toggleColumns')}</DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            {table
+              .getAllColumns()
+              .filter((c) => c.getCanHide())
+              .map((column) => (
+                <DropdownMenuCheckboxItem
+                  key={column.id}
+                  checked={column.getIsVisible()}
+                  onCheckedChange={(v) => column.toggleVisibility(!!v)}
+                  onSelect={(e) => e.preventDefault()}
+                >
+                  {labelMap.get(column.id) ?? column.id}
+                </DropdownMenuCheckboxItem>
+              ))}
+          </DropdownMenuGroup>
+          {onOrderChange && properties.length > 1 && (
+            <DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setOrdering(true)}>
+                {t('views:reorder')}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {ordering && onOrderChange && (
+        <ColumnOrderDialog
+          properties={properties}
+          onApply={onOrderChange}
+          close={() => setOrdering(false)}
+        />
+      )}
+    </>
   )
 }
 
@@ -2870,6 +3199,7 @@ function RecordCard({
   resourceId,
   resource,
   showSelect,
+  useVisibleTitle,
   selected,
   onToggleSelect,
   onView,
@@ -2885,6 +3215,7 @@ function RecordCard({
   resourceId: string
   resource: Pick<ResourceJSON, 'actions'> | undefined
   showSelect: boolean
+  useVisibleTitle: boolean
   selected: boolean
   onToggleSelect(value: boolean): void
   onView(): void
@@ -2900,11 +3231,14 @@ function RecordCard({
   const openInNewTab = useOpenInNewTab()
   const navigate = useNavigate()
   const idProperty = properties.find((p) => p.isId)
-  const titleProperty = properties.find((p) => !p.isId && p.type === 'string')
+  const visibleTitle = useVisibleTitle
+    ? properties.find((p) => !p.isId && String(record.params[p.path] ?? '') === record.title)
+    : undefined
+  const titleProperty = visibleTitle ?? properties.find((p) => !p.isId && p.type === 'string')
   const titleText =
-    record.title ||
+    (!useVisibleTitle && record.title) ||
     (titleProperty ? String(record.params[titleProperty.path] ?? '') : '') ||
-    `#${record.id}`
+    (idProperty || !useVisibleTitle ? `#${record.id}` : t('views:row'))
 
   // Body shows non-id, non-title properties. On mobile we want maximum
   // information density, so render up to 8 — enough to surface most fields

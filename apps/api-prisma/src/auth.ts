@@ -12,6 +12,7 @@
 import { prismaAdapter } from 'better-auth/adapters/prisma'
 import { buildBetterAuth, seedDemoUser as runSeedDemoUser } from '@modern-admin/app-shared'
 import { prisma } from './db.js'
+import type { CurrentAdmin } from '@modern-admin/core'
 import { admin } from 'better-auth/plugins'
 
 const built = buildBetterAuth({
@@ -48,3 +49,27 @@ export const auth = built.auth
 /** Seed the reference demo admin so the login screen has known credentials. */
 export const seedDemoUser = (): Promise<void> =>
   runSeedDemoUser({ auth: built.auth, label: 'modern-admin/api-prisma' })
+
+/** Resolve active operators for jobs that run outside their session. */
+export async function resolveCurrentAdmin(id: string): Promise<CurrentAdmin | null> {
+  const user = await prisma.maUser.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      role: true,
+      email: true,
+      name: true,
+      image: true,
+      banned: true,
+      banExpires: true,
+    },
+  })
+  if (!user || (user.banned && (!user.banExpires || user.banExpires > new Date()))) return null
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    ...(user.role != null ? { role: user.role } : {}),
+    ...(user.image != null ? { avatarUrl: user.image } : {}),
+  }
+}

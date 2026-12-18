@@ -33,11 +33,13 @@ import {
   useCreateRecord,
   useDeleteRecord,
   useFeatures,
+  useCurrentUser,
   useRecord,
   useResource,
   useUpdateRecord,
 } from '../hooks.js'
-import { parseApiError } from '../client.js'
+import { AdminApiError, parseApiError } from '../client.js'
+import { useAdminClient } from '../provider.js'
 import { RecordFormField } from '../components/record-form-field.js'
 import { Link, useNavigate } from '../router.js'
 import { useI18n } from '../i18n.js'
@@ -160,6 +162,8 @@ export function ResourceEditPage({
   const notify = useNotify()
   const dialogs = useDialogs()
   const isNew = !recordId
+  const { user, organizationId } = useCurrentUser()
+  const client = useAdminClient()
 
   const editable = React.useMemo<PropertyJSON[]>(() => {
     if (!resource) return []
@@ -200,12 +204,20 @@ export function ResourceEditPage({
 
   // Track which recordId has already been hydrated so background refetches
   // don't overwrite user edits after the initial load.
+  const editingVersion = React.useRef<string | undefined>(undefined)
   const hydratedRecordIdRef = React.useRef<string | undefined>(undefined)
 
   // localStorage key for the per-resource new-record draft. We persist the
   // form snapshot here whenever the user has typed anything but not yet
   // submitted, so that closing the tab / navigating away doesn't lose work.
-  const draftKey = isNew ? `modern-admin:draft:${resourceId}` : null
+  const draftKey =
+    isNew && user?.id
+      ? `modern-admin:draft:v2:${JSON.stringify(
+          organizationId
+            ? [client.apiBaseUrl ?? '', user.id, resourceId, organizationId]
+            : [client.apiBaseUrl ?? '', user.id, resourceId],
+        )}`
+      : null
 
   // Once-per-resource init flag for the new-record form. Gates the whole
   // initialisation block — without this, every dep change in the hydration
@@ -237,11 +249,12 @@ export function ResourceEditPage({
       // `defaults` references) must NOT touch the form — `form.reset(...)`
       // would wipe the user's in-progress input.
       hydratedRecordIdRef.current = undefined
-      if (newFormInitForRef.current === resourceId) return
+      if (newFormInitForRef.current === (draftKey ?? resourceId)) return
       // Defer until the schema has loaded — otherwise we'd "initialise"
       // against an empty defaults map and then refuse to ever re-init.
       if (editable.length === 0) return
-      newFormInitForRef.current = resourceId
+      newFormInitForRef.current = draftKey ?? resourceId
+      skipNextPersistRef.current = false
       draftPersistDisabledRef.current = false
 
       // Attempt to restore a saved draft. If we find one, reset to the
@@ -294,6 +307,7 @@ export function ResourceEditPage({
     // overwriting in-progress user edits.
     if (hydratedRecordIdRef.current === recordId) return
     hydratedRecordIdRef.current = recordId
+    editingVersion.current = existing.data.record.version
     // Switching into edit mode invalidates any prior new-form init — so the
     // next visit to `/new` (potentially in a reused component instance)
     // restores the draft / resets to defaults instead of keeping the edit
@@ -367,6 +381,7 @@ export function ResourceEditPage({
     }
   }, [draftKey])
 
+  const [versionConflict, setVersionConflict] = React.useState(false)
   const [submitError, setSubmitError] = React.useState<string | null>(null)
   const [aiFillOpen, setAiFillOpen] = React.useState(false)
 
@@ -435,10 +450,15 @@ export function ResourceEditPage({
 
   const onSubmit: SubmitHandler<FormValues> = async (values) => {
     setSubmitError(null)
+    setVersionConflict(false)
     try {
       const result = isNew
         ? await create.mutateAsync(values)
-        : await update.mutateAsync({ id: recordId!, payload: values })
+        : await update.mutateAsync({
+            id: recordId!,
+            payload: values,
+            expectedVersion: editingVersion.current,
+          })
       // Field-level errors come back as 200 with `record.errors`.
       const errors = result.record.errors as Record<string, { message?: string } | string>
       if (errors && Object.keys(errors).length > 0) {
@@ -464,7 +484,17 @@ export function ResourceEditPage({
           : { name: 'list', resourceId },
       )
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      if (
+        err instanceof AdminApiError &&
+        err.status === 409 &&
+        parseApiError(err).message === 'record:versionConflict'
+      ) {
+        setVersionConflict(true)
+        setSubmitError(t('record:versionConflict'))
+        return
+      }
+      const { message: apiMessage } = parseApiError(err)
+      const message = apiMessage === 'common:uploadExpired' ? t('common:uploadExpired') : apiMessage
       setSubmitError(message)
       notify.error(
         { key: isNew ? 'toast:createFailed' : 'toast:saveFailed' },
@@ -668,6 +698,7 @@ export function ResourceEditPage({
                       property={property}
                       disabled={form.formState.isSubmitting}
                       resourceId={resourceId}
+                      recordId={recordId}
                     />
                   </ConditionalField>
                 ))
@@ -691,6 +722,37 @@ export function ResourceEditPage({
         <div className="sticky bottom-0 -mb-px z-20 -mx-2 border-t border-border bg-card px-2 py-3 pr-14 sm:-mx-6 sm:px-6 sm:pr-16">
           <div className="flex items-center justify-between">
             <div>
+              {versionConflict && recordId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={async () => {
+                    try {
+                      const { record } = await client.show(resourceId, recordId, { refresh: true })
+                      form.reset(
+                        Object.fromEntries(
+                          editable.map((property) => {
+                            const value = record.params[property.path]
+                            return [
+                              property.path,
+                              property.type === 'boolean'
+                                ? Boolean(value)
+                                : (value ?? defaultValueFor(property)),
+                            ]
+                          }),
+                        ),
+                      )
+                      editingVersion.current = record.version
+                      setVersionConflict(false)
+                      setSubmitError(null)
+                    } catch {
+                      notify.error({ key: 'toast:saveFailed' })
+                    }
+                  }}
+                >
+                  {t('record:reloadVersion')}
+                </Button>
+              )}
               {submitError && <span className="text-sm text-destructive">{submitError}</span>}
             </div>
             <div className="flex gap-2">

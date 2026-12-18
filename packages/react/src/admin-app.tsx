@@ -42,6 +42,7 @@ import {
   Settings,
   User,
 } from 'lucide-react'
+import { ActivityButton } from './components/activity-button.js'
 import { getSidebarExtensions } from './extension-registry.js'
 import { useAdminClient } from './provider.js'
 import { useRealtimeInvalidation } from './realtime.js'
@@ -500,7 +501,53 @@ function GlobalSearchTrigger({ onOpen }: { onOpen(): void }): React.ReactElement
   )
 }
 
-function Header({ user }: { user: CurrentUser | null }): React.ReactElement {
+function OrganizationSelect({ basePath }: { basePath?: string }): React.ReactElement | null {
+  const { t } = useI18n()
+  const { organizations, organizationId } = useCurrentUser()
+  const client = useAdminClient()
+  if (!organizations?.length || !client.selectOrganization) return null
+  const active = organizations.find((organization) => organization.id === organizationId)
+  if (organizations.length === 1 && active) {
+    return (
+      <span className="max-w-28 truncate text-sm" title={active.name}>
+        {active.name}
+      </span>
+    )
+  }
+  return (
+    <select
+      aria-label={t('auth:organization')}
+      className="min-w-0 max-w-36 rounded-md border border-border bg-background px-2 py-1 text-sm"
+      value={organizationId ?? ''}
+      onChange={(event) => {
+        const selected = event.currentTarget.value
+        if (organizationId && !window.confirm(t('auth:confirmOrganizationChange'))) return
+        client.selectOrganization?.(selected)
+        if (basePath === undefined) window.location.reload()
+        else window.location.replace(basePath || '/')
+      }}
+    >
+      <option value="" disabled>
+        {t('auth:selectOrganization')}
+      </option>
+      {organizations.map(({ id, name }) => (
+        <option key={id} value={id}>
+          {name}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+function Header({
+  user,
+  basePath,
+  showOrganizations,
+}: {
+  showOrganizations: boolean
+  user: CurrentUser | null
+  basePath?: string
+}): React.ReactElement {
   const { t } = useI18n()
   const { setOpenMobile } = useSidebar()
   const [searchOpen, setSearchOpen] = React.useState(false)
@@ -528,6 +575,8 @@ function Header({ user }: { user: CurrentUser | null }): React.ReactElement {
       </Button>
       <GlobalSearchTrigger onOpen={() => setSearchOpen(true)} />
       <div className="ml-auto flex items-center gap-1">
+        {showOrganizations && <OrganizationSelect basePath={basePath} />}
+        {user && <ActivityButton />}
         <HotkeyHelpButton />
         <LanguageSwitcher />
         <ThemeToggle />
@@ -605,11 +654,11 @@ function FullscreenSpinner({ brand }: { brand?: AdminBrand } = {}): React.ReactE
 // backend advertises `features.realtime`), keeps a socket.io connection to
 // the realtime gateway and live-invalidates the query cache on mutation
 // events from other sessions/instances.
-function RealtimeCacheBridge(): null {
+function RealtimeCacheBridge({ organizationId }: { organizationId?: string }): null {
   const client = useAdminClient()
   const subscriber = React.useMemo(
-    () => createSocketRealtimeSubscriber({ baseUrl: client.apiBaseUrl }),
-    [client],
+    () => createSocketRealtimeSubscriber({ baseUrl: client.apiBaseUrl, organizationId }),
+    [client, organizationId],
   )
   useRealtimeInvalidation(subscriber)
   return null
@@ -623,12 +672,14 @@ function ShellLayout({
   children,
   showSidebarResourceIds,
   brand,
+  basePath,
 }: {
   children: React.ReactNode
   showSidebarResourceIds: boolean
   brand?: AdminBrand
+  basePath?: string
 }): React.ReactElement {
-  const { user } = useCurrentUser()
+  const { user, organizations, organizationId } = useCurrentUser()
   const features = useFeatures()
   useDocumentTitle(useBrandName(brand))
   return (
@@ -650,7 +701,7 @@ function ShellLayout({
               producing a second, page-level scrollbar that scrolls the whole
               SidebarInset out of view into empty background. */}
           <SidebarInset className="h-svh min-w-0 overflow-hidden">
-            <Header user={user} />
+            <Header user={user} basePath={basePath} showOrganizations={!!organizations?.length} />
             {/* Padding has no `pb`: sticky footers (e.g. list-page paginator)
                 must be able to reach the viewport bottom, but `position: sticky`
                 is bounded by its containing block, which lives inside `<main>`'s
@@ -665,12 +716,30 @@ function ShellLayout({
                 <AiAssistantWidget />
               </React.Suspense>
             )}
-            {features.realtime && <RealtimeCacheBridge />}
+            {features.realtime && <RealtimeCacheBridge organizationId={organizationId} />}
           </SidebarInset>
           <NotifyToaster />
         </SidebarProvider>
       </DialogsProvider>
     </HotkeyRegistryProvider>
+  )
+}
+
+function OrganizationPicker({ hasMemberships }: { hasMemberships: boolean }): React.ReactElement {
+  const { t } = useI18n()
+  const logout = useLogout()
+  return (
+    <main className="grid min-h-svh place-items-center p-4">
+      <div className="flex flex-col items-center gap-4">
+        <h1 className="text-xl font-semibold">
+          {t(hasMemberships ? 'auth:selectOrganization' : 'auth:noOrganizations')}
+        </h1>
+        <OrganizationSelect />
+        <Button variant="outline" onClick={() => logout.mutate()}>
+          {t('auth:logout')}
+        </Button>
+      </div>
+    </main>
   )
 }
 
@@ -680,7 +749,7 @@ export function AdminApp({
   showSidebarResourceIds,
   brand,
 }: AdminAppProps = {}): React.ReactElement {
-  const { user, isLoading, isAuthenticated } = useCurrentUser()
+  const { user, isLoading, isAuthenticated, organizations, organizationId } = useCurrentUser()
   // Kick off the bootstrap config fetch in parallel with the session check.
   // The shell needs both, and serialising them (me → render shell → config)
   // costs a full extra round-trip on every cold load. A 401 while logged
@@ -702,14 +771,17 @@ export function AdminApp({
           <ShellLayout
             showSidebarResourceIds={showIds}
             brand={{ title: brandTitle, logoUrl: brandLogoUrl }}
+            basePath={basePath ?? ''}
           >
             {children}
           </ShellLayout>
         )
       },
-    [showIds, brandTitle, brandLogoUrl],
+    [showIds, brandTitle, brandLogoUrl, basePath],
   )
   if (isLoading) return <FullscreenSpinner brand={brand} />
   if (!isAuthenticated || !user) return <LoginPage hint={loginHint} brand={brand} />
+  if (organizations && !organizationId)
+    return <OrganizationPicker hasMemberships={organizations.length > 0} />
   return <AdminRouterProvider ShellLayout={Layout} basepath={basePath ?? ''} />
 }

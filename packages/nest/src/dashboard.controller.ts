@@ -1,5 +1,10 @@
 import {
+  BadRequestException,
   Body,
+  ConflictException,
+  Headers,
+  Header,
+  ServiceUnavailableException,
   Controller,
   ForbiddenException,
   Get,
@@ -16,65 +21,77 @@ import {
   dashboardBlobZ,
   type CurrentAdmin,
   type DashboardBlob,
+  type ModernAdmin,
 } from '@modern-admin/core'
-import { withDashboardLock } from './ai-dashboard-review.js'
+import {
+  dashboardConfigKey,
+  dashboardRevision,
+  replaceDashboardConfig,
+} from './ai-dashboard-review.js'
 import { AnalyticsScheduler } from './analytics-scheduler.js'
-import { MODERN_ADMIN_OPTIONS } from './tokens.js'
-import { ModernAdminAuthGuard } from './auth.guard.js'
+import { MODERN_ADMIN, MODERN_ADMIN_OPTIONS } from './tokens.js'
+import { ModernAdminAuthGuard, TenantEndpoint } from './auth.guard.js'
+import { tenantConfigStore } from './tenant-config.js'
 import type { ModernAdminModuleOptions } from './module.js'
 
 interface AdminRequest {
   currentAdmin?: CurrentAdmin
 }
 
-/**
- * GET  /admin/api/dashboard — load per-user dashboard blob from configStore.
- * PUT  /admin/api/dashboard — persist updated dashboard blob.
- *
- * Falls back to `EMPTY_DASHBOARD` when `configStore` is not configured so the
- * UI always gets a valid response and gracefully degrades to localStorage.
- */
 @ApiTags('Admin / Dashboard')
 @ApiCookieAuth('session')
 @Controller('admin/api/dashboard')
 @UseGuards(ModernAdminAuthGuard)
+@TenantEndpoint()
 export class DashboardController {
   constructor(
     @Optional()
     @Inject(MODERN_ADMIN_OPTIONS)
     private readonly options?: ModernAdminModuleOptions,
     @Optional() @Inject(AnalyticsScheduler) private readonly analytics?: AnalyticsScheduler,
+    @Optional() @Inject(MODERN_ADMIN) private readonly admin?: ModernAdmin,
   ) {}
 
   @ApiOperation({
     summary: 'Load the shared dashboard layout (global, all admins see the same charts)',
   })
   @Get()
-  async load(): Promise<{ dashboard: DashboardBlob }> {
-    const store = this.options?.configStore
-    if (!store) return { dashboard: EMPTY_DASHBOARD }
-    const raw = await store.get('global', null, 'dashboard:v1')
-    const parsed = dashboardBlobZ.safeParse(raw)
-    return { dashboard: parsed.success ? parsed.data : EMPTY_DASHBOARD }
+  @Header('Cache-Control', 'no-store')
+  async load(
+    @Req() req?: AdminRequest,
+  ): Promise<{ dashboard: DashboardBlob; revision: string | null }> {
+    const store = this.store(req?.currentAdmin)
+    if (!store) return { dashboard: EMPTY_DASHBOARD, revision: null }
+    const raw = await store.get('global', null, dashboardConfigKey)
+    return {
+      dashboard: raw == null ? EMPTY_DASHBOARD : dashboardBlobZ.parse(raw),
+      revision: store.compareAndSet ? dashboardRevision(raw) : null,
+    }
   }
 
   @ApiOperation({ summary: 'Save the shared dashboard layout' })
   @Put()
-  async save(@Body() body: unknown, @Req() req: AdminRequest): Promise<{ ok: boolean }> {
-    // The dashboard is a single global blob shared by every admin, so any
-    // writer overwrites what all others see. Gate the write behind a
-    // manage-role (mirrors historyRoles / webhookRoles) so an ordinary
-    // authenticated viewer cannot clobber the shared layout.
+  async save(
+    @Body() body: unknown,
+    @Req() req: AdminRequest,
+    @Headers('if-match') expected?: string,
+  ): Promise<{ ok: true; revision: string }> {
     this.assertCanEdit(req.currentAdmin)
-    const store = this.options?.configStore
-    if (!store) return { ok: true }
+    const store = this.store(req.currentAdmin)
+    if (!store?.compareAndSet) throw new ServiceUnavailableException()
     const parsed = dashboardBlobZ.safeParse(body)
-    if (!parsed.success) return { ok: false }
-    await withDashboardLock(store, async () => {
-      await store.set('global', null, 'dashboard:v1', { ...parsed.data, _revision: uuidv7() })
-      this.analytics?.dashboardSaved(parsed.data.charts)
-    })
-    return { ok: true }
+    if (!parsed.success) throw new BadRequestException()
+    const raw = await store.get('global', null, dashboardConfigKey)
+    if (expected !== `"${dashboardRevision(raw)}"`) throw new ConflictException()
+    const value = { ...parsed.data, _revision: uuidv7() }
+    await replaceDashboardConfig(store, null, dashboardConfigKey, raw, value)
+    if (!this.admin?.options.tenancy) this.analytics?.dashboardSaved(value.charts)
+    return { ok: true, revision: dashboardRevision(value) }
+  }
+
+  private store(principal?: CurrentAdmin) {
+    const store = this.options?.configStore
+    return store && tenantConfigStore(store, this.admin, principal)
   }
 
   private assertCanEdit(admin: CurrentAdmin | undefined): void {

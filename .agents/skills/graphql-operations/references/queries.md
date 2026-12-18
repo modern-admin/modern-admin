@@ -357,7 +357,7 @@ src/
 
 ```typescript
 // With graphql-tag
-import { gql } from "@apollo/client";
+import { gql } from '@apollo/client'
 
 export const GET_USER = gql`
   query GetUser($id: ID!) {
@@ -366,10 +366,10 @@ export const GET_USER = gql`
       name
     }
   }
-`;
+`
 
 // With .graphql files (requires loader)
-import { GetUserDocument } from "./UserProfile.generated";
+import { GetUserDocument } from './UserProfile.generated'
 ```
 
 ## Performance Optimization

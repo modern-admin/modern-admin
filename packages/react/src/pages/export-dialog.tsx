@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@modern-admin/ui'
 import { Download, FileJson, FileSpreadsheet, X } from 'lucide-react'
+import { BackgroundExportDialog } from './background-export-dialog.js'
 import { useAdminClient } from '../provider.js'
 import { useI18n } from '../i18n.js'
 import { useNotify } from '../notify.js'
@@ -31,9 +32,19 @@ export interface ExportDialogProps {
   properties: PropertyJSON[]
   query: ListQuery | undefined
   onClose(): void
+  background?: boolean
 }
 
-export function ExportDialog({
+export function ExportDialog(props: ExportDialogProps): React.ReactElement {
+  const client = useAdminClient()
+  return props.background && client.listExports && client.startExport ? (
+    <BackgroundExportDialog {...props} />
+  ) : (
+    <ImmediateExportDialog {...props} />
+  )
+}
+
+function ImmediateExportDialog({
   resourceId,
   resourceLabel,
   properties,
@@ -64,8 +75,8 @@ export function ExportDialog({
       })
       const body =
         format === 'csv'
-          ? recordsToCsv(records, { properties, query })
-          : recordsToJson(records, { properties, query })
+          ? recordsToCsv(records, { properties })
+          : recordsToJson(records, { properties })
       const mime = format === 'csv' ? 'text/csv' : 'application/json'
       downloadText(exportFilename(resourceId, format), mime, body)
       notify.success({ key: 'export:exported', params: { count: records.length } })

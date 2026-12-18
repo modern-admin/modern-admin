@@ -134,3 +134,27 @@ describe('GraphQL subscriptions', () => {
     expect(after.done).toBe(true)
   })
 })
+
+test('tenant delivery requires the same deployment, membership and a current session', async () => {
+  const bus = new InMemoryRealtimeBus()
+  let active = true
+  const stream = createRealtimeAsyncIterator(bus, {
+    resourceId: 'users',
+    tenantId: 'alpha',
+    tenantNamespace: 'deployment',
+    authorize: async () => active,
+  })
+  const event = sampleEvent({ tenantId: 'alpha', tenantNamespace: 'deployment' })
+  await bus.publish({ ...event, at: 1, tenantNamespace: 'other' })
+  await bus.publish({ ...event, at: 2, tenantId: 'beta' })
+  await bus.publish({ ...event, at: 3, audienceUserId: 'someone' })
+  await bus.publish(event)
+  expect((await stream.next()).value).toEqual({
+    kind: 'created',
+    resourceId: 'users',
+    at: event.at,
+  })
+  await bus.publish(event)
+  active = false
+  expect((await stream.next()).done).toBeTrue()
+})

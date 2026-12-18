@@ -2,11 +2,21 @@ import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test'
 import { jsonByKeyFeature } from '../src/json-by-key-feature.js'
 import {
   PendingUploadsRegistry,
+  SharedPendingUploads,
+  configurePendingUploads,
   UploadProviderRegistry,
   type IUploadProvider,
   type UploadedFile,
 } from '@modern-admin/feature-upload'
-import type { ActionOptions, ResourceOptions } from '@modern-admin/core'
+import {
+  MemoryConfigStore,
+  ModernAdmin,
+  uuidv7,
+  type ActionContext,
+  type ActionOptions,
+  type Before,
+  type ResourceOptions,
+} from '@modern-admin/core'
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
 
@@ -430,6 +440,36 @@ describe('jsonByKeyFeature() — file diff & pending confirmation', () => {
   afterEach(() => {
     UploadProviderRegistry.clear()
     PendingUploadsRegistry.clear()
+  })
+
+  it('protects the persisted JSON child in the shared upload store', async () => {
+    const store = new MemoryConfigStore()
+    const admin = new ModernAdmin()
+    configurePendingUploads(admin, store)
+    const pending = new SharedPendingUploads(store)
+    const provider = makeProvider()
+    const options = jsonByKeyFeature({
+      controlField: 'region',
+      keys: ['eu'],
+      properties: { previews: { child: { type: 'file', upload: { provider } } } },
+    })({})
+    const providerId = options.properties!.previews__eu!.custom!.uploadProviderId as string
+    const key = uuidv7()
+    await pending.track(key, providerId, 0)
+    const [before] = options.actions!.new!.before as Before[]
+    const context = { admin } as ActionContext
+    const request = await before!(
+      {
+        method: 'post',
+        params: { action: 'new', resourceId: 'listing' },
+        payload: { previews__eu: key },
+      },
+      context,
+    )
+    expect(request.payload).toEqual({ previews: { eu: key } })
+    for (const prepare of context.beforeHandler ?? []) await prepare(request)
+    expect(await pending.sweep()).toBe(0)
+    expect(provider.delete).not.toHaveBeenCalled()
   })
 
   it('deletes orphaned files on edit (per JSON key diff)', async () => {

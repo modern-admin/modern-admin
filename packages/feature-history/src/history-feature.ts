@@ -2,10 +2,13 @@ import {
   appendAfterHook,
   appendBeforeHook,
   omitFields,
+  tenantStorageKey,
   unflatten,
   type ActionRequest,
   type ActionResponse,
   type CurrentAdmin,
+  type TenantContext,
+  type ModernAdmin,
   type FeatureFn,
   type HistoryOp,
   type HistoryRetention,
@@ -37,10 +40,14 @@ interface HistoryProperty {
 }
 
 interface HistoryContext {
+  admin?: ModernAdmin
+  tenant?: TenantContext
+  afterCommit?: (callback: () => void | Promise<void>) => void
   resource: {
     decorate(): {
       id: string
       properties: ReadonlyArray<HistoryProperty>
+      options?: ResourceOptions
     }
     findOne?(id: string): Promise<{ params(): Record<string, unknown> } | null | undefined>
   }
@@ -91,10 +98,12 @@ function excludedPaths(
   userExcluded: string[],
   includeSecrets: boolean,
 ): Set<string> {
+  const policy = ctx.resource.decorate().options?.tenancy
   return new Set([
     ...userExcluded,
     ...virtualPropertyPaths(ctx),
     ...(includeSecrets ? [] : secretPropertyPaths(ctx)),
+    ...(ctx.tenant && policy?.mode === 'tenant' ? [policy.field] : []),
   ])
 }
 
@@ -182,14 +191,23 @@ function buildAfterHook(
     // try/catch keeps even that prep from ever breaking the mutation.
     try {
       const ctx = context as HistoryContext
-      const resourceId = ctx.resource.decorate().id
+      const { id } = ctx.resource.decorate()
+      const resourceId = tenantStorageKey(
+        ctx.tenant,
+        id,
+        ctx.admin?.options?.tenancy?.namespace ?? ctx.admin?.rootPath,
+      )
+      const enqueue = (input: Parameters<typeof store.append>[0]) => {
+        if (ctx.afterCommit) ctx.afterCommit(() => persist(input))
+        else persist(input)
+      }
       const userId = options.userIdResolver(ctx.currentAdmin)
       const excluded = excludedPaths(ctx, userExcluded, includeSecrets)
 
       if (actionName === 'delete') {
         const snap = ctx.__modernAdminHistoryDeleteSnapshot
         if (snap) {
-          persist({
+          enqueue({
             resourceId,
             recordId: snap.recordId,
             op: 'delete',
@@ -214,7 +232,7 @@ function buildAfterHook(
             (ctx.record?.params ? unflatten(omitFields(ctx.record.params, excluded)) : {}))
           : {}
       const op: HistoryOp = actionName === 'new' ? 'create' : 'update'
-      persist({
+      enqueue({
         resourceId,
         recordId: String(record.id),
         op,

@@ -3,6 +3,7 @@ import { dashboardBlobZ, type ChartDef, type ModernAdmin } from '@modern-admin/c
 import { CronService } from '@modern-admin/queue'
 import type { ModernAdminModuleOptions } from './module.js'
 import { MODERN_ADMIN, MODERN_ADMIN_OPTIONS } from './tokens.js'
+import { tenantConfigStore } from './tenant-config.js'
 
 /** Bootstrap and dashboard writes only enqueue work. A recurring run also
  * discovers dashboard updates made on another replica or during downtime. */
@@ -19,7 +20,18 @@ export class AnalyticsScheduler implements OnModuleDestroy {
     @Inject(MODERN_ADMIN) private readonly admin: ModernAdmin,
     @Inject(MODERN_ADMIN_OPTIONS) private readonly options: ModernAdminModuleOptions,
     @Optional() @Inject(CronService) private readonly cron?: CronService,
-  ) {}
+  ) {
+    if (admin.options.tenancy && options.configStore) {
+      const store = options.configStore
+      admin.analytics.setTenantChartResolver(async (principal) => {
+        const scopedStore = tenantConfigStore(store, admin, principal)
+        const result = dashboardBlobZ.safeParse(
+          await scopedStore.get('global', null, 'dashboard:v1'),
+        )
+        return result.success ? result.data.charts : []
+      })
+    }
+  }
 
   start() {
     if (!this.admin.analytics.enabled) return
@@ -65,7 +77,7 @@ export class AnalyticsScheduler implements OnModuleDestroy {
       const maintenance = this.maintenance
       this.maintenance = false
       const revision = this.revision
-      if (this.options.configStore) {
+      if (this.options.configStore && !this.admin.options.tenancy) {
         const raw = await this.options.configStore.get('global', null, 'dashboard:v1')
         if (revision !== this.revision) {
           this.maintenance ||= maintenance

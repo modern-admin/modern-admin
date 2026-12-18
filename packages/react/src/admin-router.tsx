@@ -60,6 +60,9 @@ const HomePage = React.lazy(() =>
 const AuditLogPage = React.lazy(() =>
   import('./pages/audit-log-page.js').then((m) => ({ default: m.AuditLogPage })),
 )
+const ActivityPage = React.lazy(() =>
+  import('./pages/activity-page.js').then((m) => ({ default: m.ActivityPage })),
+)
 const CachePage = React.lazy(() =>
   import('./pages/cache-page.js').then((m) => ({ default: m.CachePage })),
 )
@@ -132,6 +135,12 @@ const auditLogRoute = createRoute({
   component: function AuditLogRouteComponent() {
     return <AuditLogPage />
   },
+})
+
+const activityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/activity',
+  component: ActivityPage,
 })
 
 const cacheRoute = createRoute({
@@ -312,6 +321,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   auditLogRoute,
   cacheRoute,
+  activityRoute,
   extensionRoute,
   resourceNewRoute,
   resourceActionRoute,

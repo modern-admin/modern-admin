@@ -2,7 +2,11 @@ import { Module } from '@nestjs/common'
 import { QueueModule } from '@modern-admin/queue'
 import { ModernAdminStaticUiModule } from '@modern-admin/nest'
 import { AppController } from './app.controller.js'
-import { AdminModule } from './admin.module.js'
+
+// Both modules configure providers at import time. Load only the chosen application.
+export const tenantDemo =
+  process.env.SEED_DEMO_TENANCY === '1' ? await import('./tenant-demo.module.js') : undefined
+const AdminModule = tenantDemo?.TenantDemoModule ?? (await import('./admin.module.js')).AdminModule
 
 @Module({
   imports: [

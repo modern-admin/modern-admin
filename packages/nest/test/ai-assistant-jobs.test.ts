@@ -286,11 +286,12 @@ describe('assistant jobs', () => {
     expect(responses.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
     expect((await service.dashboardReview(second, manager)).status).toBe('stale')
     const manual = new DashboardController({ configStore })
-    const { dashboard } = await manual.load()
+    const { dashboard, revision } = await manual.load()
     expect(dashboard.groups[0]?.name).toBe('Draft')
     await manual.save(
       { ...dashboard, groups: [{ ...dashboard.groups[0], name: 'Manual' }] },
       { currentAdmin: manager },
+      `"${revision}"`,
     )
     await expect(service.dashboardReview(first, manager, 'undo')).rejects.toBeInstanceOf(
       ConflictException,
@@ -314,7 +315,8 @@ describe('assistant jobs', () => {
         },
       ],
     }
-    await manual.save(before, { currentAdmin: manager })
+    const { revision } = await manual.load()
+    await manual.save(before, { currentAdmin: manager }, `"${revision}"`)
     const conversation = uuidv7()
     const { taskId } = await service.enqueueChat(
       [...messages],

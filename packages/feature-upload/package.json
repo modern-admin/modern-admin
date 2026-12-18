@@ -67,7 +67,8 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@modern-admin/core": "workspace:^"
+    "@modern-admin/core": "workspace:^",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@modern-admin/graphql": "workspace:*",

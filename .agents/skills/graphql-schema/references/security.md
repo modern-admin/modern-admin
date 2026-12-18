@@ -25,12 +25,13 @@ const server = new ApolloServer({
   typeDefs,
   resolvers,
   introspection: process.env.NODE_ENV !== 'production',
-});
+})
 ```
 
 ### Allow for Development
 
 Keep introspection enabled for:
+
 - Development environments
 - Internal tools
 - Authorized clients (with authentication)
@@ -39,9 +40,9 @@ Keep introspection enabled for:
 const server = new ApolloServer({
   typeDefs,
   resolvers,
-  introspection: process.env.NODE_ENV === 'development' ||
-                 process.env.ENABLE_INTROSPECTION === 'true',
-});
+  introspection:
+    process.env.NODE_ENV === 'development' || process.env.ENABLE_INTROSPECTION === 'true',
+})
 ```
 
 ## Query Complexity
@@ -84,19 +85,19 @@ type User {
 ### Implementation with graphql-validation-complexity
 
 ```typescript
-import { createComplexityLimitRule } from 'graphql-validation-complexity';
+import { createComplexityLimitRule } from 'graphql-validation-complexity'
 
 const complexityLimitRule = createComplexityLimitRule(1000, {
   scalarCost: 1,
   objectCost: 10,
   listFactor: 10,
-});
+})
 
 const server = new ApolloServer({
   typeDefs,
   resolvers,
   validationRules: [complexityLimitRule],
-});
+})
 ```
 
 ### Cost Estimation in Schema
@@ -109,9 +110,7 @@ Returns user's posts.
 Cost: Base 5 + (first * 2)
 """
 type User {
-  posts(
-    first: Int = 20 @cost(weight: 2)
-  ): PostConnection! @cost(complexity: 5)
+  posts(first: Int = 20 @cost(weight: 2)): PostConnection! @cost(complexity: 5)
 }
 ```
 
@@ -141,22 +140,22 @@ query {
 ### Implementation
 
 ```typescript
-import depthLimit from 'graphql-depth-limit';
+import depthLimit from 'graphql-depth-limit'
 
 const server = new ApolloServer({
   typeDefs,
   resolvers,
   validationRules: [depthLimit(10)],
-});
+})
 ```
 
 ### Recommended Limits
 
 | Application Type | Max Depth |
-|-----------------|-----------|
-| Simple API | 5-7 |
-| Complex API | 7-10 |
-| Internal tools | 10-15 |
+| ---------------- | --------- |
+| Simple API       | 5-7       |
+| Complex API      | 7-10      |
+| Internal tools   | 10-15     |
 
 ## Rate Limiting
 
@@ -169,9 +168,9 @@ Limit queries per time window:
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: 1000, // limit each IP to 1000 requests per window
-});
+})
 
-app.use('/graphql', limiter);
+app.use('/graphql', limiter)
 ```
 
 ### Complexity-Based Rate Limiting
@@ -180,24 +179,24 @@ Limit based on query cost, not just count:
 
 ```typescript
 // Track complexity per user
-const userComplexityBudget = new Map();
+const userComplexityBudget = new Map()
 
 const complexityPlugin = {
   requestDidStart() {
     return {
       didResolveOperation({ request, document, context }) {
-        const complexity = calculateComplexity(document);
-        const userId = context.user?.id || request.http?.headers.get('x-forwarded-for');
+        const complexity = calculateComplexity(document)
+        const userId = context.user?.id || request.http?.headers.get('x-forwarded-for')
 
-        const current = userComplexityBudget.get(userId) || 0;
+        const current = userComplexityBudget.get(userId) || 0
         if (current + complexity > MAX_COMPLEXITY_PER_MINUTE) {
-          throw new GraphQLError('Rate limit exceeded');
+          throw new GraphQLError('Rate limit exceeded')
         }
-        userComplexityBudget.set(userId, current + complexity);
-      }
-    };
-  }
-};
+        userComplexityBudget.set(userId, current + complexity)
+      },
+    }
+  },
+}
 ```
 
 ### Field-Specific Rate Limiting
@@ -231,7 +230,7 @@ type User {
 type User {
   id: ID!
   name: String!
-  email: String!        # Admin only
+  email: String! # Admin only
   internalNotes: String # Admin only
 }
 ```
@@ -246,21 +245,21 @@ const resolvers = {
     email: (user, args, context) => {
       if (!context.user || context.user.id !== user.id) {
         if (!context.user?.isAdmin) {
-          return null; // or throw error
+          return null // or throw error
         }
       }
-      return user.email;
+      return user.email
     },
     internalNotes: (user, args, context) => {
       if (!context.user?.isAdmin) {
         throw new GraphQLError('Not authorized', {
-          extensions: { code: 'UNAUTHORIZED' }
-        });
+          extensions: { code: 'UNAUTHORIZED' },
+        })
       }
-      return user.internalNotes;
-    }
-  }
-};
+      return user.internalNotes
+    },
+  },
+}
 ```
 
 ### Directive-Based Authorization
@@ -277,7 +276,7 @@ enum Role {
 type User {
   id: ID!
   name: String!
-  email: String! @auth(requires: USER)  # Own data or admin
+  email: String! @auth(requires: USER) # Own data or admin
   ssn: String @auth(requires: SUPER_ADMIN)
 }
 ```
@@ -289,16 +288,11 @@ type User {
 Use custom scalars for validation:
 
 ```graphql
-scalar Email      # Validates email format
-scalar URL        # Validates URL format
-scalar DateTime   # Validates ISO 8601 format
-
+scalar Email # Validates email format
+scalar URL # Validates URL format
+scalar DateTime # Validates ISO 8601 format
 type Mutation {
-  createUser(
-    email: Email!
-    website: URL
-    birthDate: DateTime!
-  ): User!
+  createUser(email: Email!, website: URL, birthDate: DateTime!): User!
 }
 ```
 
@@ -339,23 +333,23 @@ const resolvers = {
     createPost: (_, { input }) => {
       if (input.title.length > 200) {
         throw new GraphQLError('Title too long', {
-          extensions: { code: 'VALIDATION_ERROR', field: 'title' }
-        });
+          extensions: { code: 'VALIDATION_ERROR', field: 'title' },
+        })
       }
       if (input.content.length > 50000) {
         throw new GraphQLError('Content too long', {
-          extensions: { code: 'VALIDATION_ERROR', field: 'content' }
-        });
+          extensions: { code: 'VALIDATION_ERROR', field: 'content' },
+        })
       }
       if (input.tags?.length > 10) {
         throw new GraphQLError('Too many tags', {
-          extensions: { code: 'VALIDATION_ERROR', field: 'tags' }
-        });
+          extensions: { code: 'VALIDATION_ERROR', field: 'tags' },
+        })
       }
       // ... create post
-    }
-  }
-};
+    },
+  },
+}
 ```
 
 ## Persisted Queries
@@ -380,7 +374,7 @@ Server looks up: abc123... → "query GetUser($id: ID!) { user(id: $id) { id nam
 
 ```typescript
 // Apollo Server with automatic persisted queries
-import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled';
+import { ApolloServerPluginLandingPageDisabled } from '@apollo/server/plugin/disabled'
 
 const server = new ApolloServer({
   typeDefs,
@@ -388,7 +382,7 @@ const server = new ApolloServer({
   persistedQueries: {
     cache: new KeyValueCache(), // Your cache implementation
   },
-});
+})
 ```
 
 ### Strict Mode
@@ -409,14 +403,14 @@ const server = new ApolloServer({
         return {
           async didResolveOperation({ request }) {
             if (!request.extensions?.persistedQuery) {
-              throw new GraphQLError('Only persisted queries allowed');
+              throw new GraphQLError('Only persisted queries allowed')
             }
-          }
-        };
-      }
-    }
-  ]
-});
+          },
+        }
+      },
+    },
+  ],
+})
 ```
 
 ## Information Disclosure
@@ -427,12 +421,12 @@ Don't leak internal details:
 
 ```typescript
 // Bad: Exposes internal implementation
-throw new Error(`Database error: SQLSTATE[23000]: duplicate key 'users_email_unique'`);
+throw new Error(`Database error: SQLSTATE[23000]: duplicate key 'users_email_unique'`)
 
 // Good: User-friendly message
 throw new GraphQLError('Email already registered', {
-  extensions: { code: 'EMAIL_EXISTS' }
-});
+  extensions: { code: 'EMAIL_EXISTS' },
+})
 ```
 
 ### Stack Traces
@@ -444,7 +438,7 @@ const server = new ApolloServer({
   typeDefs,
   resolvers,
   includeStacktraceInErrorResponses: process.env.NODE_ENV === 'development',
-});
+})
 ```
 
 ### Schema Descriptions

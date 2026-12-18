@@ -1,9 +1,17 @@
+import { trashAction, restoreAction } from '../actions/built-in/recycle-bin.js'
 import { analyticsOptionsZ } from '../analytics/rollup.js'
 import { BaseProperty, type BaseResource } from '../adapters'
 import type { PropertyType } from '../adapters/types.js'
-import { BUILT_IN_ACTIONS, type Action, type ActionContext, type ActionResponse } from '../actions'
+import {
+  BUILT_IN_ACTIONS,
+  type Action,
+  type ActionContext,
+  type ActionResponse,
+  type Before,
+} from '../actions'
 import { ActionDecorator } from './action-decorator.js'
 import { PropertyDecorator, type PropertyJSON } from './property-decorator.js'
+import type { ResourceViews } from '../resource-views.js'
 import type { PropertyContextBase } from './property-options.js'
 import type { RelatedResource, ResourceOptions } from './resource-options.js'
 import { canAccessRelationPath, resolveRelationPath } from '../filter/relation-path.js'
@@ -24,6 +32,8 @@ export interface ResourceJSON {
   navigation: ResourceOptions['navigation']
   relatedResources: ReadonlyArray<RelatedResource>
   showRelatedResources: boolean
+  recycleBin?: true
+  views?: ResourceViews
   properties: PropertyJSON[]
   /**
    * Per-view ordered list of property paths, computed by
@@ -67,6 +77,7 @@ export class ResourceDecorator {
   constructor(
     public readonly resource: BaseResource,
     public readonly options: ResourceOptions = {},
+    private readonly tenancyEnabled = false,
   ) {
     if (options.analytics) analyticsOptionsZ.parse(options.analytics)
     this.id = options.id ?? resource.id()
@@ -74,13 +85,40 @@ export class ResourceDecorator {
     this.navigation = normalizeNavigation(options.navigation)
     this.relatedResources = options.relatedResources ?? []
     this.showRelatedResources = options.showRelatedResources ?? true
+    for (const [mode, config] of [
+      ['version', options.optimisticLock],
+      ['archive', options.recycleBin],
+    ] as const) {
+      if (
+        config &&
+        (!resource.supportsRecordLifecycle(config.field, mode) ||
+          (options.tenancy?.mode === 'tenant' && config.field === options.tenancy.field) ||
+          (mode === 'version' && !resource.updateIf) ||
+          (mode === 'archive' && !resource.restore))
+      ) {
+        throw new Error(`Resource ${this.id} does not support ${mode} field ${config.field}`)
+      }
+    }
+    if (options.optimisticLock && options.actions?.edit?.handler) {
+      throw new Error(
+        `Resource ${this.id} must use the built-in edit handler with optimistic locking`,
+      )
+    }
     this.properties = this.buildPropertyDecorators(resource.properties())
     this.actions = this.buildActionDecorators(options.actions ?? {})
   }
 
   private buildPropertyDecorators(properties: BaseProperty[]): PropertyDecorator[] {
     const overrides = this.options.properties ?? {}
-    const fromResource = properties.map((p) => new PropertyDecorator(p, overrides[p.path()] ?? {}))
+    const policy = this.tenancyEnabled ? this.options.tenancy : undefined
+    const fromResource = properties
+      .filter((property) => policy?.mode !== 'tenant' || property.path() !== policy.field)
+      .filter(
+        (p) =>
+          p.path() !== this.options.optimisticLock?.field &&
+          p.path() !== this.options.recycleBin?.field,
+      )
+      .map((p) => new PropertyDecorator(p, overrides[p.path()] ?? {}))
     // Promote option entries that don't match an existing resource property
     // into virtual fields. Used by features (e.g. passwords) to expose
     // form-only inputs that don't exist on the underlying table — paired
@@ -131,6 +169,40 @@ export class ResourceDecorator {
       const override = overrides[action.name]
       result.set(action.name, new ActionDecorator(action, override ?? {}, this.id))
     }
+    if (this.options.recycleBin) {
+      const list = result.get('list')!
+      const before = list.merged.before
+      const inheritListHook =
+        (hook: Before): Before =>
+        async (request, context) => {
+          const scoped = await hook(
+            { ...request, params: { ...request.params, action: 'list' } },
+            { ...context, action: list.toDescriptor() },
+          )
+          return { ...scoped, params: { ...scoped.params, action: 'trash' } }
+        }
+      result.set(
+        'trash',
+        new ActionDecorator(
+          trashAction as unknown as Action<ActionResponse>,
+          {
+            before: Array.isArray(before)
+              ? before.map(inheritListHook)
+              : before && inheritListHook(before),
+            ...overrides.trash,
+          },
+          this.id,
+        ),
+      )
+      result.set(
+        'restore',
+        new ActionDecorator(
+          restoreAction as unknown as Action<ActionResponse>,
+          overrides.restore ?? {},
+          this.id,
+        ),
+      )
+    }
     // Custom actions defined entirely in options (must include handler).
     for (const [name, candidate] of Object.entries(overrides)) {
       if (result.has(name)) continue
@@ -140,6 +212,7 @@ export class ResourceDecorator {
         name,
         actionType: c.actionType,
         handler: c.handler,
+        ...(c.validate !== undefined ? { validate: c.validate } : {}),
         ...(c.before !== undefined ? { before: c.before } : {}),
         ...(c.after !== undefined ? { after: c.after } : {}),
         ...(c.isAccessible !== undefined ? { isAccessible: c.isAccessible } : {}),
@@ -259,6 +332,29 @@ export class ResourceDecorator {
     )
   }
 
+  /** Alternate layouts can only reference stored scalar fields the viewer can read. */
+  viewsFor(allowed?: ReadonlySet<string>): ResourceViews | undefined {
+    const { kanban, calendar } = this.options.views ?? {}
+    const stored = (path: string) => {
+      const field = this.resource.property(path)
+      return field?.isStored() && !field.isArray() && (allowed?.has(path) ?? true) ? field : null
+    }
+    const result: ResourceViews = {}
+    if (kanban && stored(kanban.groupBy)) {
+      const columns =
+        kanban.columns ??
+        this.getPropertyByKey(kanban.groupBy)
+          ?.availableValues()
+          ?.map(({ value }) => ({ value }))
+      if (columns?.length && columns.length <= 16) result.kanban = { ...kanban, columns }
+    }
+    if (calendar) {
+      const type = stored(calendar.dateProperty)?.type()
+      if (type === 'date' || type === 'datetime') result.calendar = calendar
+    }
+    return result.kanban || result.calendar ? result : undefined
+  }
+
   toJSON(): ResourceJSON
   toJSON(context: PropertyContextBase): Promise<ResourceJSON>
   toJSON(context?: PropertyContextBase): ResourceJSON | Promise<ResourceJSON> {
@@ -299,8 +395,10 @@ export class ResourceDecorator {
           navigation: this.navigation,
           relatedResources: this.relatedResources,
           showRelatedResources: this.showRelatedResources,
+          ...(this.options.recycleBin ? { recycleBin: true as const } : {}),
           properties,
           propertyOrder: this.buildPropertyOrder(new Set(properties.map((p) => p.path))),
+          views: this.viewsFor(new Set(properties.map((p) => p.path))),
           actions: descriptors.filter(
             (d): d is ReturnType<ActionDecorator['toDescriptor']> => d !== null,
           ),
@@ -313,8 +411,10 @@ export class ResourceDecorator {
       navigation: this.navigation,
       relatedResources: this.relatedResources,
       showRelatedResources: this.showRelatedResources,
+      ...(this.options.recycleBin ? { recycleBin: true as const } : {}),
       properties: this.serializableProperties().map((p) => p.toJSON()),
       propertyOrder: this.buildPropertyOrder(),
+      views: this.viewsFor(),
       actions: Array.from(this.actions.values()).map((a) => a.toDescriptor()),
     }
   }

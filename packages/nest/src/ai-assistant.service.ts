@@ -511,7 +511,9 @@ export class AiAssistantService {
       // read tool is always available when a dashboardStore is wired. Mirrors
       // the DashboardController PUT gate so the assistant can't overwrite the
       // shared global dashboard for a viewer who couldn't do it via REST.
-      dashboardWritable: this.canManageDashboard(data.currentAdmin),
+      dashboardWritable:
+        Boolean(this.options.configStore?.compareAndSet) &&
+        this.canManageDashboard(data.currentAdmin),
       mediaGenerationAvailable: this.canDraftMedia(data.currentAdmin),
       uiActions,
     })
