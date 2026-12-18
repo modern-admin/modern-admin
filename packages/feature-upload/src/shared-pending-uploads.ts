@@ -5,6 +5,7 @@ import { isMediaLibraryKey } from './media-library.js'
 
 const scope = 'resource'
 const scopeId = 'modern-admin:pending-uploads'
+const removedScopeId = 'modern-admin:removed-uploads'
 const retryDelay = 5 * 60 * 1000
 const sweepPageSize = 200
 const uploadEntryZ = z.object({
@@ -27,8 +28,12 @@ export class SharedPendingUploads {
   }
 
   async track(key: string, providerId: string, ttlMs: number): Promise<void> {
+    const id = entryKey(providerId, key)
     const entry: UploadEntry = { key, providerId, expiresAt: Date.now() + ttlMs, state: 'pending' }
-    if (!(await this.compareAndSet(scope, scopeId, entryKey(providerId, key), undefined, entry))) {
+    if (
+      (await this.store.get(scope, removedScopeId, id)) !== undefined ||
+      !(await this.compareAndSet(scope, scopeId, id, undefined, entry))
+    ) {
       throw new Error('Upload storage keys must be unique')
     }
   }
@@ -37,15 +42,16 @@ export class SharedPendingUploads {
   async protect(key: string, providerId: string): Promise<boolean> {
     const id = entryKey(providerId, key)
     const raw = await this.store.get(scope, scopeId, id)
-    if (raw === undefined) return true // Existing files and out-of-band storage providers.
+    if (raw === undefined) return this.isUntrackedFile(id)
     const entry = uploadEntryZ.parse(raw)
     if (entry.state === 'confirmed') return true
     if (entry.state !== 'pending') return false
     if (await this.compareAndSet(scope, scopeId, id, raw, { ...entry, state: 'confirmed' })) {
       return true
     }
-    const current = uploadEntryZ.parse(await this.store.get(scope, scopeId, id))
-    return current.state === 'confirmed'
+    const current = await this.store.get(scope, scopeId, id)
+    if (current === undefined) return this.isUntrackedFile(id)
+    return uploadEntryZ.parse(current).state === 'confirmed'
   }
 
   async cancel(key: string, providerId: string): Promise<boolean> {
@@ -66,7 +72,14 @@ export class SharedPendingUploads {
     while (entries.length) {
       for (const { key: id, value } of entries) {
         const entry = uploadEntryZ.parse(value)
-        if ((entry.state === 'pending' || entry.state === 'deleting') && entry.expiresAt <= now) {
+        if (entry.state === 'removed') {
+          // Write the marker before dropping the pending entry so saves always
+          // see at least one of them. Custom providers need no existence check.
+          await store.set(scope, removedScopeId, id, true)
+          await store.delete(scope, scopeId, id)
+        } else if (entry.state === 'confirmed') {
+          if (entry.expiresAt <= now) await store.delete(scope, scopeId, id)
+        } else if (entry.expiresAt <= now) {
           if (await this.remove(id, entry, value, now)) count++
         }
       }
@@ -77,6 +90,11 @@ export class SharedPendingUploads {
       })
     }
     return count
+  }
+
+  private async isUntrackedFile(id: string): Promise<boolean> {
+    // Existing and out-of-band files have no pending entry or removal marker.
+    return (await this.store.get(scope, removedScopeId, id)) === undefined
   }
 
   private async remove(

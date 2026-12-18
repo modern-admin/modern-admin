@@ -96,6 +96,8 @@ export interface ActionRequest {
   refresh?: boolean
   /** Internal paginated read with a unique tie breaker and no shared page cache. */
   listBatch?: boolean
+  /** Internal restriction intersected with the ordinary list filters. */
+  listIds?: readonly string[]
   /** Internal compare-and-set precondition for the built-in edit handler. */
   expectedValues?: Record<string, unknown>
 }

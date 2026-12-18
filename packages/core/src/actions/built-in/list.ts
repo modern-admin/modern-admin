@@ -147,7 +147,11 @@ const handler = async (
     }
   }
 
-  const batch = request.listBatch || presentation === 'kanban' || presentation === 'calendar'
+  const batch =
+    request.listBatch ||
+    request.listIds !== undefined ||
+    presentation === 'kanban' ||
+    presentation === 'calendar'
   const defaultSort = decorator.options.sort
   const idPath = batch
     ? resource
@@ -170,6 +174,14 @@ const handler = async (
 
   const read = async (): Promise<ListActionResponse> => {
     let resolvedFilter = await resolveRelationFilters(filter, context)
+    if (resolvedFilter && request.listIds) {
+      resolvedFilter =
+        idPath && request.listIds.length
+          ? resolvedFilter.withConstraints({
+              [idPath]: { operator: 'in', values: [...request.listIds] },
+            })
+          : null
+    }
     if (resolvedFilter && calendar) {
       const { from, until, path } = calendar
       resolvedFilter = resolvedFilter.withConstraints(

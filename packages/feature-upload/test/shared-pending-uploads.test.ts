@@ -34,6 +34,25 @@ describe('shared pending uploads', () => {
     expect(removed).toEqual([])
   })
 
+  test('sweeps only active uploads and still rejects late submissions for removed files', async () => {
+    const store = new MemoryConfigStore()
+    const pending = new SharedPendingUploads(store)
+    const confirmedKey = uuidv7()
+    const removedKey = uuidv7()
+    UploadProviderRegistry.register('photos', {
+      provider: { upload: async () => removedKey, delete: async () => {}, getUrl: (key) => key },
+    })
+    await pending.track(confirmedKey, 'photos', 0)
+    await pending.track(removedKey, 'photos', 0)
+    expect(await pending.protect(confirmedKey, 'photos')).toBe(true)
+    expect(await pending.sweep()).toBe(1)
+    expect(await pending.sweep()).toBe(0)
+    expect(await store.list('resource', 'modern-admin:pending-uploads')).toEqual([])
+    expect(await pending.protect(confirmedKey, 'photos')).toBe(true)
+    expect(await pending.protect(removedKey, 'photos')).toBe(false)
+    await expect(pending.track(removedKey, 'photos', 0)).rejects.toThrow('must be unique')
+  })
+
   test('the create hook protects every submitted key in a multi-file field', async () => {
     const store = new MemoryConfigStore()
     const admin = new ModernAdmin()
