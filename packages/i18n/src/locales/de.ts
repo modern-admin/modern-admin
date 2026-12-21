@@ -144,6 +144,7 @@ export const de: LocaleBundle = {
     'permissions:added': 'Freigabe hinzugefügt',
     'permissions:removed': 'Freigabe entfernt',
     'views:title': 'Gespeicherte Ansichten',
+    'views:shortTitle': 'Ansichten',
     'views:default': 'Standardansicht',
     'views:personal': 'Persönlich',
     'views:shared': 'Geteilt',

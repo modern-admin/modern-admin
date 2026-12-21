@@ -130,6 +130,7 @@ export const en: LocaleBundle = {
     'permissions:added': 'Grant added',
     'permissions:removed': 'Grant removed',
     'views:title': 'Saved views',
+    'views:shortTitle': 'Views',
     'views:default': 'Default view',
     'views:personal': 'Personal',
     'views:shared': 'Shared',

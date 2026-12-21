@@ -142,6 +142,7 @@ export const fr: LocaleBundle = {
     'permissions:added': 'Autorisation ajoutée',
     'permissions:removed': 'Autorisation retirée',
     'views:title': 'Vues enregistrées',
+    'views:shortTitle': 'Vues',
     'views:default': 'Vue par défaut',
     'views:personal': 'Personnelle',
     'views:shared': 'Partagée',
