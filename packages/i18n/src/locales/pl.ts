@@ -131,6 +131,7 @@ export const pl: LocaleBundle = {
     'permissions:added': 'Dodano uprawnienie',
     'permissions:removed': 'Usunięto uprawnienie',
     'views:title': 'Zapisane widoki',
+    'views:shortTitle': 'Widoki',
     'views:default': 'Widok domyślny',
     'views:personal': 'Prywatne',
     'views:shared': 'Wspólne',

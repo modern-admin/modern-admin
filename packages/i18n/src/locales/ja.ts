@@ -136,6 +136,7 @@ export const ja: LocaleBundle = {
     'permissions:added': '許可を追加',
     'permissions:removed': '許可を削除',
     'views:title': '保存済みビュー',
+    'views:shortTitle': 'ビュー',
     'views:default': '既定のビュー',
     'views:personal': '個人用',
     'views:shared': '共有',
