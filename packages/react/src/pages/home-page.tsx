@@ -265,9 +265,14 @@ export function HomePage(): React.ReactElement {
           {groups.length > 0 && activeGroupId && (
             <Tabs value={activeGroupId} onValueChange={(v) => setActiveGroupId(v)} className="mb-4">
               <div className="flex items-end justify-between gap-2">
-                <TabsList className="flex-1">
+                <TabsList className="flex-1 flex-nowrap overflow-x-auto">
                   {groups.map((g) => (
-                    <TabsTrigger disabled={!!draft} key={g.id} value={g.id}>
+                    <TabsTrigger
+                      className="mb-0 max-w-none shrink-0 whitespace-nowrap"
+                      disabled={!!draft}
+                      key={g.id}
+                      value={g.id}
+                    >
                       {g.name}
                     </TabsTrigger>
                   ))}
