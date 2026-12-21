@@ -14,10 +14,10 @@
     "@axe-core/playwright": "4.14.1",
     "@modern-admin/core": "workspace:*",
     "@modern-admin/tsconfig": "workspace:*",
-    "@playwright/test": "1.66.0",
-    "@types/bun": "1.4.5",
+    "@playwright/test": "1.66.1",
+    "@types/bun": "1.5.0",
     "@types/node": "26.6.12",
     "postgres": "4.3.0",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }
