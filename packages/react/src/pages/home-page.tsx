@@ -111,6 +111,22 @@ export function HomePage(): React.ReactElement {
   const activeGroup = groups.find((group) => group.id === requestedGroupId) ?? groups[0]
   const activeGroupId = activeGroup?.id
   const setActiveGroupId = (groupId: string): void => navigate({ name: 'home', groupId })
+  const groupTabsRef = React.useRef<HTMLDivElement>(null)
+
+  React.useEffect(() => {
+    const list = groupTabsRef.current
+    const selected = list?.querySelector('[role="tab"][aria-selected="true"]')
+    if (!list || !selected) return
+
+    const viewport = list.getBoundingClientRect()
+    const tab = selected.getBoundingClientRect()
+    if (tab.left < viewport.left) {
+      list.scrollLeft += tab.left - viewport.left
+    } else if (tab.right > viewport.right) {
+      list.scrollLeft += Math.min(tab.right - viewport.right, tab.left - viewport.left)
+    }
+  }, [activeGroupId])
+
   // Chart being moved — null when dialog is closed.
   const [movingChart, setMovingChart] = React.useState<ChartDef | null>(null)
 
@@ -265,7 +281,7 @@ export function HomePage(): React.ReactElement {
           {groups.length > 0 && activeGroupId && (
             <Tabs value={activeGroupId} onValueChange={(v) => setActiveGroupId(v)} className="mb-4">
               <div className="flex items-end justify-between gap-2">
-                <TabsList className="flex-1 flex-nowrap overflow-x-auto">
+                <TabsList ref={groupTabsRef} className="flex-1 flex-nowrap overflow-x-auto">
                   {groups.map((g) => (
                     <TabsTrigger
                       className="mb-0 max-w-none shrink-0 whitespace-nowrap"

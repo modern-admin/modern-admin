@@ -353,6 +353,10 @@ test.describe('Dashboard chart builder — UI', () => {
     await tabs.last().click()
     await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('button', { name: 'Remove group' })).toBeInViewport({ ratio: 1 })
+
+    await page.reload()
+    await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
+    await expect(tabs.last()).toBeInViewport({ ratio: 0.95 })
   })
 
   test('group lifecycle: create, switch tabs, delete with cascade', async ({ page, request }) => {
