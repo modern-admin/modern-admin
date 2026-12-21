@@ -53,11 +53,11 @@
   },
   "devDependencies": {
     "@modern-admin/tsconfig": "workspace:*",
-    "@types/bun": "1.4.5",
-    "ioredis": "6.1.1",
-    "typescript": "7.0.2"
+    "@types/bun": "1.5.0",
+    "ioredis": "6.2.0",
+    "typescript": "7.1.2"
   },
   "peerDependencies": {
-    "ioredis": "6.1.1"
+    "ioredis": "6.2.0 || 6.1.1"
   }
 }
