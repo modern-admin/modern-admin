@@ -138,6 +138,7 @@ export const ptBR: LocaleBundle = {
     'permissions:added': 'Permissão adicionada',
     'permissions:removed': 'Permissão removida',
     'views:title': 'Visualizações salvas',
+    'views:shortTitle': 'Visualizações',
     'views:default': 'Visualização padrão',
     'views:personal': 'Pessoal',
     'views:shared': 'Compartilhada',

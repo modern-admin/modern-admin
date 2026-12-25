@@ -1,6 +1,6 @@
 {
   "name": "@modern-admin/create",
-  "version": "0.17.1",
+  "version": "0.17.2",
   "description": "CLI for scaffolding Modern Admin services, system schemas, and host-owned custom UI bundles.",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/create#readme",
   "keywords": [
@@ -67,8 +67,8 @@
   },
   "devDependencies": {
     "@modern-admin/tsconfig": "workspace:*",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "prisma": "7.10.1",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   }
 }

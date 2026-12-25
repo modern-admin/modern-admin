@@ -137,6 +137,7 @@ export const ru: LocaleBundle = {
     'permissions:added': 'Разрешение добавлено',
     'permissions:removed': 'Разрешение удалено',
     'views:title': 'Сохранённые представления',
+    'views:shortTitle': 'Представления',
     'views:default': 'Представление по умолчанию',
     'views:personal': 'Личные',
     'views:shared': 'Общие',

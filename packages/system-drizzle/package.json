@@ -1,6 +1,6 @@
 {
   "name": "@modern-admin/system-drizzle",
-  "version": "0.17.1",
+  "version": "0.17.2",
   "description": "Drizzle-backed implementation of Modern Admin system stores.",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/system-drizzle#readme",
   "keywords": [
@@ -62,9 +62,9 @@
   },
   "devDependencies": {
     "@modern-admin/tsconfig": "workspace:*",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "drizzle-orm": "0.45.4",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "peerDependencies": {
     "drizzle-orm": "0.45.4"

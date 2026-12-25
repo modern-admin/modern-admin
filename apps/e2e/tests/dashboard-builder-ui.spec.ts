@@ -327,6 +327,38 @@ test.describe('Dashboard chart builder — UI', () => {
     await expect(page.getByText('No charts yet')).toBeVisible()
   })
 
+  test('scrolls dashboard group tabs in a single row on mobile', async ({ page, request }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await seedDashboard(request, {
+      groups: ['Payments', 'Active customers', 'Generation history'].map((name, order) =>
+        makeGroup({ name, order }),
+      ),
+    })
+
+    await page.goto('/')
+    const tablist = page.getByRole('tablist')
+    const tabs = tablist.getByRole('tab')
+    await expect(tabs).toHaveCount(3)
+    expect(
+      await tabs.evaluateAll(
+        (items) => new Set(items.map((item) => item.getBoundingClientRect().top)).size,
+      ),
+    ).toBe(1)
+    expect(await tablist.evaluate((list) => list.scrollWidth > list.clientWidth)).toBe(true)
+    await expect(tabs.last()).not.toBeInViewport({ ratio: 0.95 })
+
+    await tablist.hover()
+    await page.mouse.wheel(600, 0)
+    await expect(tabs.last()).toBeInViewport({ ratio: 0.95 })
+    await tabs.last().click()
+    await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('button', { name: 'Remove group' })).toBeInViewport({ ratio: 1 })
+
+    await page.reload()
+    await expect(tabs.last()).toHaveAttribute('aria-selected', 'true')
+    await expect(tabs.last()).toBeInViewport({ ratio: 0.95 })
+  })
+
   test('group lifecycle: create, switch tabs, delete with cascade', async ({ page, request }) => {
     // Seed one ungrouped chart — the first-group rule will adopt it.
     await seedDashboard(request, {

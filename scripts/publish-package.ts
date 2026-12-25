@@ -13,7 +13,8 @@
  * What this script does:
  *
  *   1. Reads `<pkgDir>/package.json`.
- *   2. Builds the package (`bun run build` inside the package).
+ *   2. Builds the package (`bun run build` inside the package) and completes
+ *      the relative specifiers in `dist` so plain Node can import it.
  *   3. Writes a transformed `package.json` where `publishConfig.{main,
  *      types,exports}` are merged into the top-level fields, the
  *      now-redundant `scripts` block is dropped, and the original is
@@ -41,6 +42,7 @@ import {
   packedInternalDependencyProblems,
   type DependencyManifest,
 } from './packed-internal-deps.js'
+import { completeRelativeSpecifiers } from './esm-specifiers.js'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -207,6 +209,8 @@ async function main(): Promise<void> {
   if (pkg.scripts?.build) {
     console.log('  → bun run build')
     run(['run', 'build'], pkgDir)
+    const rewritten = await completeRelativeSpecifiers(join(pkgDir, 'dist'))
+    if (rewritten > 0) console.log(`  → completed ${rewritten} relative specifiers for Node ESM`)
   }
 
   const transformed = applyPublishOverrides(pkg)

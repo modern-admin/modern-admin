@@ -25,7 +25,7 @@ export const ADMIN_HOOKS_META = Symbol('modern-admin:hooks')
 
 // ── Resource ────────────────────────────────────────────────────────────────
 
-export interface AdminResourceMeta extends Omit<ResourceOptions, 'actions'> {
+export interface AdminResourceMeta extends ResourceOptions {
   /**
    * Lazy factory returning the raw resource (e.g. a Drizzle table or
    * Prisma model name). Lazy so adapter-specific imports can resolve at

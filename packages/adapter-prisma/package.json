@@ -1,6 +1,6 @@
 {
   "name": "@modern-admin/adapter-prisma",
-  "version": "0.17.1",
+  "version": "0.17.2",
   "description": "Prisma 7 adapter for Modern Admin — implements BaseDatabase/BaseResource on top of PrismaClient.",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/adapter-prisma#readme",
   "keywords": [
@@ -55,9 +55,9 @@
   "devDependencies": {
     "@modern-admin/tsconfig": "workspace:*",
     "@prisma/client": "7.10.1",
-    "@types/bun": "1.4.5",
+    "@types/bun": "1.5.0",
     "prisma": "7.10.1",
-    "typescript": "7.0.2"
+    "typescript": "7.1.2"
   },
   "peerDependencies": {
     "@prisma/client": "7.10.1"

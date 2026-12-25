@@ -139,6 +139,7 @@ export const it: LocaleBundle = {
     'permissions:added': 'Permesso aggiunto',
     'permissions:removed': 'Permesso rimosso',
     'views:title': 'Viste salvate',
+    'views:shortTitle': 'Viste',
     'views:default': 'Vista predefinita',
     'views:personal': 'Personale',
     'views:shared': 'Condivisa',
