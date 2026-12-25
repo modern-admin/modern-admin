@@ -224,6 +224,19 @@ function ListCellText({ children }: { children: React.ReactNode }): React.ReactE
   )
 }
 
+/**
+ * Plain-text form of a value. Values declared in `availableValues` read as
+ * their (localized) label, as they do in the editor and filters; a value that
+ * is no longer declared stays visible as stored.
+ */
+function displayText(property: PropertyJSON, value: unknown): string {
+  const options = property.availableValues
+  if (!options?.length) return String(value)
+  const labelOf = (item: unknown): string =>
+    options.find((option) => option.value === String(item))?.label ?? String(item)
+  return Array.isArray(value) ? value.map(labelOf).join(', ') : labelOf(value)
+}
+
 export function PropertyDisplay({
   property,
   value,
@@ -497,12 +510,9 @@ export function PropertyDisplay({
       const ext = getPropertyExtension(property.type)
       if (ext)
         return <ext.display property={property} value={value} view={view} populated={populated} />
+      const text = displayText(property, value)
       return withCopy(
-        view === 'list' ? (
-          <ListCellText>{String(value)}</ListCellText>
-        ) : (
-          <ShowText>{String(value)}</ShowText>
-        ),
+        view === 'list' ? <ListCellText>{text}</ListCellText> : <ShowText>{text}</ShowText>,
       )
     }
   }
