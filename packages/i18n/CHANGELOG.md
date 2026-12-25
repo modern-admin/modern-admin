@@ -1,5 +1,15 @@
 # @modern-admin/i18n
 
+## 0.17.2
+
+### Patch Changes
+
+- [#191](https://github.com/modern-admin/modern-admin/pull/191) [`76d0443`](https://github.com/modern-admin/modern-admin/commit/76d044362eaf8dd0c3eaef87774b23f71cb6db29) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Update the NestJS, Better Auth, BullMQ, Redis, AI SDK, S3, and WebSocket dependencies.
+  Refresh Radix UI, Tiptap, form tooling, and Vite, including the versions used by new
+  scaffolds. Update TypeScript and Bun types across the workspaces.
+
+- [#194](https://github.com/modern-admin/modern-admin/pull/194) [`a240989`](https://github.com/modern-admin/modern-admin/commit/a2409898812634313b60e783764b23579d675c7a) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Use a shorter localized label for the saved views button and show it on mobile.
+
 ## 0.17.0
 
 ### Minor Changes
