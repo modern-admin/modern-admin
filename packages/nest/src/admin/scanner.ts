@@ -94,7 +94,9 @@ export class AdminControllerScanner {
 
     const overrideMethods = this.findOverriddenMethods(instance)
 
-    const actions: Record<string, Partial<Action<ActionResponse>>> = {}
+    // Start from the declared `actions` so decorators and overrides extend them
+    // — dropping an entry would also drop its `isAccessible` rule.
+    const actions = copyDeclaredActions(meta.actions)
 
     // 1. Built-in overrides — handler replacement.
     for (const methodName of overrideMethods) {
@@ -212,6 +214,25 @@ export class AdminControllerScanner {
     }
   }
 }
+
+const toArray = <T>(value: T | T[]): T[] => (Array.isArray(value) ? [...value] : [value])
+
+/** Copy each entry and its hook lists: the scanner appends to them, and the metadata is shared. */
+const copyDeclaredActions = (
+  declared: ResourceOptions['actions'],
+): Record<string, Partial<Action<ActionResponse>>> =>
+  Object.fromEntries(
+    Object.entries((declared ?? {}) as Record<string, Partial<Action<ActionResponse>>>).map(
+      ([name, action]) => [
+        name,
+        {
+          ...action,
+          ...(action.before !== undefined ? { before: toArray(action.before) } : {}),
+          ...(action.after !== undefined ? { after: toArray(action.after) } : {}),
+        },
+      ],
+    ),
+  )
 
 const stripMetaInternals = (meta: AdminResourceMeta): ResourceOptions => {
   const copy = { ...meta } as Partial<AdminResourceMeta> & Record<string, unknown>
