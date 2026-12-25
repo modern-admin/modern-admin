@@ -27,10 +27,20 @@ const render = (property: PropertyJSON, value: unknown, view: 'list' | 'show'): 
   )
 
 describe('PropertyDisplay availableValues', () => {
-  test.each(['list', 'show'] as const)('renders the option label in the %s view', (view) => {
-    const html = render(status, 'PUBLISHED', view)
-    expect(html).toContain('>Published<')
-    expect(html).not.toContain('PUBLISHED')
+  for (const type of ['enum', 'string', 'textarea', 'color', 'reference'] as const) {
+    test.each(['list', 'show'] as const)(
+      `renders the ${type} option label in the %s view`,
+      (view) => {
+        const html = render({ ...status, type }, 'PUBLISHED', view)
+        expect(html).toContain('>Published<')
+        expect(html).not.toContain('PUBLISHED')
+      },
+    )
+  }
+
+  test('keeps the swatch for a valid color', () => {
+    const color = { ...status, type: 'color', availableValues: [{ value: '#abc', label: 'Sky' }] }
+    expect(render(color, '#abc', 'show')).toContain('background-color:#abc')
   })
 
   test('renders a label for every item of an array value', () => {

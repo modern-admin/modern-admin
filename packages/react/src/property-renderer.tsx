@@ -232,8 +232,10 @@ function ListCellText({ children }: { children: React.ReactNode }): React.ReactE
 function displayText(property: PropertyJSON, value: unknown): string {
   const options = property.availableValues
   if (!options?.length) return String(value)
-  const labelOf = (item: unknown): string =>
-    options.find((option) => option.value === String(item))?.label ?? String(item)
+  const labelOf = (item: unknown): string => {
+    const key = String(item)
+    return options.find((option) => option.value === key)?.label ?? key
+  }
   return Array.isArray(value) ? value.map(labelOf).join(', ') : labelOf(value)
 }
 
@@ -246,6 +248,7 @@ export function PropertyDisplay({
   const { components } = useAdminContext()
   const { t, locale } = useI18n()
   const copiable = view === 'show' && (property.isId === true || property.custom?.copiable === true)
+  // Keep the stored value available for copying even when the label is localized.
   const withCopy = (content: React.ReactElement): React.ReactElement =>
     copiable ? <CopiableDisplay text={String(value)}>{content}</CopiableDisplay> : content
   const componentName = property.components?.[view]
@@ -254,6 +257,19 @@ export function PropertyDisplay({
     return <Custom property={property} value={value} view={view} />
   }
   if (value == null || value === '') return <span className="text-muted-foreground">—</span>
+  const plainText = () => {
+    const text = displayText(property, value)
+    if (view === 'list') return withCopy(<ListCellText>{text}</ListCellText>)
+    return withCopy(
+      property.type === 'textarea' ? (
+        <span className="block max-w-full whitespace-pre-wrap wrap-anywhere text-foreground">
+          {text}
+        </span>
+      ) : (
+        <ShowText>{text}</ShowText>
+      ),
+    )
+  }
   switch (property.type) {
     case 'boolean':
       return (
@@ -334,7 +350,7 @@ export function PropertyDisplay({
           />
         )
       }
-      return <Badge variant="secondary">{String(value)}</Badge>
+      return <Badge variant="secondary">{displayText(property, value)}</Badge>
     case 'm2m': {
       const items = Array.isArray(value) ? (value as Array<Record<string, unknown>>) : []
       const m2m = property.custom?.m2m as { reference: string; extraFields?: string[] } | undefined
@@ -404,26 +420,10 @@ export function PropertyDisplay({
         </ListCellText>
       )
     case 'textarea':
-      return withCopy(
-        view === 'show' ? (
-          <span className="block max-w-full whitespace-pre-wrap wrap-anywhere text-foreground">
-            {String(value)}
-          </span>
-        ) : (
-          <ListCellText>{String(value)}</ListCellText>
-        ),
-      )
+      return plainText()
     case 'color': {
       const color = normalizeHexColor(value)
-      if (!color) {
-        return withCopy(
-          view === 'list' ? (
-            <ListCellText>{String(value)}</ListCellText>
-          ) : (
-            <ShowText>{String(value)}</ShowText>
-          ),
-        )
-      }
+      if (!color) return plainText()
       return withCopy(
         <span className="inline-flex items-center gap-2">
           <span
@@ -510,10 +510,7 @@ export function PropertyDisplay({
       const ext = getPropertyExtension(property.type)
       if (ext)
         return <ext.display property={property} value={value} view={view} populated={populated} />
-      const text = displayText(property, value)
-      return withCopy(
-        view === 'list' ? <ListCellText>{text}</ListCellText> : <ShowText>{text}</ShowText>,
-      )
+      return plainText()
     }
   }
 }
