@@ -1,6 +1,6 @@
 {
   "name": "@modern-admin/documents",
-  "version": "0.17.1",
+  "version": "0.17.2",
   "description": "Autonomous HTML rendering for Modern Admin assistant documents.",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/documents#readme",
   "keywords": [

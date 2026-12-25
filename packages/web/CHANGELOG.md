@@ -1,5 +1,18 @@
 # @modern-admin/web
 
+## 0.17.2
+
+### Patch Changes
+
+- [#191](https://github.com/modern-admin/modern-admin/pull/191) [`76d0443`](https://github.com/modern-admin/modern-admin/commit/76d044362eaf8dd0c3eaef87774b23f71cb6db29) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Update the NestJS, Better Auth, BullMQ, Redis, AI SDK, S3, and WebSocket dependencies.
+  Refresh Radix UI, Tiptap, form tooling, and Vite, including the versions used by new
+  scaffolds. Update TypeScript and Bun types across the workspaces.
+- Updated dependencies [[`5f84162`](https://github.com/modern-admin/modern-admin/commit/5f841626427b68330e4dc283bb19a763d5c5449a), [`3722c42`](https://github.com/modern-admin/modern-admin/commit/3722c42b36cb3f2aa0eb49aa0e2f14e0f7152e8b), [`76d0443`](https://github.com/modern-admin/modern-admin/commit/76d044362eaf8dd0c3eaef87774b23f71cb6db29), [`24a3e43`](https://github.com/modern-admin/modern-admin/commit/24a3e435d07af8b7db22e34b31e582a47539008a), [`a240989`](https://github.com/modern-admin/modern-admin/commit/a2409898812634313b60e783764b23579d675c7a)]:
+  - @modern-admin/react@0.17.2
+  - @modern-admin/core@0.17.2
+  - @modern-admin/i18n@0.17.2
+  - @modern-admin/ui@0.17.2
+
 ## 0.17.1
 
 ### Patch Changes

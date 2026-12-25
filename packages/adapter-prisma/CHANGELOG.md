@@ -1,5 +1,15 @@
 # @modern-admin/adapter-prisma
 
+## 0.17.2
+
+### Patch Changes
+
+- [#191](https://github.com/modern-admin/modern-admin/pull/191) [`76d0443`](https://github.com/modern-admin/modern-admin/commit/76d044362eaf8dd0c3eaef87774b23f71cb6db29) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Update the NestJS, Better Auth, BullMQ, Redis, AI SDK, S3, and WebSocket dependencies.
+  Refresh Radix UI, Tiptap, form tooling, and Vite, including the versions used by new
+  scaffolds. Update TypeScript and Bun types across the workspaces.
+- Updated dependencies [[`3722c42`](https://github.com/modern-admin/modern-admin/commit/3722c42b36cb3f2aa0eb49aa0e2f14e0f7152e8b), [`76d0443`](https://github.com/modern-admin/modern-admin/commit/76d044362eaf8dd0c3eaef87774b23f71cb6db29)]:
+  - @modern-admin/core@0.17.2
+
 ## 0.17.1
 
 ### Patch Changes
