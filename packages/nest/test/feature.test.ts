@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { ModernAdmin } from '@modern-admin/core'
+import { ForbiddenError, ModernAdmin, type ActionRequest } from '@modern-admin/core'
 import { Test } from '@nestjs/testing'
 import { DiscoveryModule, HttpAdapterHost } from '@nestjs/core'
 import {
@@ -149,6 +149,79 @@ describe('Built-in override', () => {
       query: {},
     })
     expect((res as { meta: { total: number } }).meta.total).toBe(0)
+  })
+})
+
+describe('Declared `actions`', () => {
+  const deleteUser = { params: { resourceId: 'users', recordId: '1', action: 'delete' } }
+
+  test('a disabled built-in stays disabled next to hooks, custom actions and overrides', async () => {
+    const usersFixture: FakeTable = { name: 'users', rows: [{ id: '1', name: 'A' }] }
+    @AdminResource({
+      source: () => usersFixture,
+      actions: { delete: { isAccessible: false }, list: { isAccessible: false } },
+    })
+    class C extends AdminController {
+      @Before('delete')
+      audit() {}
+      @Action({ actionType: 'record' })
+      ping() {}
+      override async list(_ctx: never) {
+        return { records: [], meta: { total: 0, page: 1, perPage: 20 } }
+      }
+    }
+    const { admin } = await buildContext([C])
+    await expect(admin.invoke({ ...deleteUser, method: 'post' })).rejects.toThrow(ForbiddenError)
+    await expect(
+      admin.invoke({ params: { resourceId: 'users', action: 'list' }, method: 'get', query: {} }),
+    ).rejects.toThrow(ForbiddenError)
+    expect(usersFixture.rows).toHaveLength(1)
+  })
+
+  test('declared hooks run before decorated ones and are not registered twice', async () => {
+    const calls: string[] = []
+    const declared = (request: ActionRequest): ActionRequest => {
+      calls.push('declared')
+      return request
+    }
+    @AdminResource({
+      source: () => ({ name: 'users', rows: [{ id: '1', name: 'A' }] }) satisfies FakeTable,
+      actions: { delete: { before: [declared] } },
+    })
+    class C extends AdminController {
+      @Before('delete')
+      decorated() {
+        calls.push('decorated')
+      }
+    }
+    await buildContext([C])
+    const { admin } = await buildContext([C])
+    await admin.invoke({ ...deleteUser, method: 'post' })
+    expect(calls).toEqual(['declared', 'decorated'])
+  })
+
+  test('accepts a single declared hook function', async () => {
+    const calls: string[] = []
+    @AdminResource({
+      source: () => ({ name: 'users', rows: [{ id: '1', name: 'A' }] }) satisfies FakeTable,
+      actions: {
+        delete: {
+          before: (request: ActionRequest) => {
+            calls.push('declared')
+            return request
+          },
+        },
+      },
+    })
+    class C extends AdminController {
+      @Before('delete')
+      decorated() {
+        calls.push('decorated')
+      }
+    }
+    const { admin } = await buildContext([C])
+    await admin.invoke({ ...deleteUser, method: 'post' })
+    expect(calls).toEqual(['declared', 'decorated'])
   })
 })
 
