@@ -1,25 +1,57 @@
-// Single PrismaClient instance shared across the app.
-//
-// The client is lazy: importing this file does not open a connection
-// (Prisma 7 connects on first query). Tests / scripts can replace the
-// export with a stub via Bun's module mocking if needed.
-import { PrismaPg } from '@prisma/adapter-pg'
-import internals from '@prisma/internals'
-import { PrismaClient } from './generated/prisma/client'
-import { getMergedSchemaContent } from './utils/mergeSchema'
-import type { DMMF } from '@prisma/client/runtime/client'
+import { prisma8Client } from '@modern-admin/adapter-prisma/prisma8'
+import postgres from '@prisma/orm-postgres/runtime'
+import { contractFromJson } from '@prisma/orm-postgres/static'
+import { defaults, Pool, types } from 'pg'
+import contractJson from './generated/prisma8/contract.json' with { type: 'json' }
+import type { Contract } from './generated/prisma8/contract.d'
 
-const getDMMF = internals.getDMMF
-const schema = await getMergedSchemaContent()
-export const dmmf: DMMF.Document = await getDMMF({ datamodel: schema })
-
-const adapter = new PrismaPg({
+// Better Auth reads these columns directly. Prisma stores timezone-less timestamps in UTC.
+defaults.parseInputDatesAsUTC = true
+const parseTimestamp = types.getTypeParser(types.builtins.TIMESTAMPTZ)
+export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
+  types: {
+    getTypeParser(oid, format) {
+      if (oid === types.builtins.TIMESTAMP && format !== 'binary') {
+        return (value: string) => parseTimestamp(value.endsWith('infinity') ? value : `${value}+00`)
+      }
+      return types.getTypeParser(oid, format)
+    },
+  },
 })
 
-export const prisma = new PrismaClient({
-  adapter,
-  log: process.env.PRISMA_LOG === '1' ? ['query', 'warn', 'error'] : ['warn', 'error'],
+export const db = postgres({
+  contract: contractFromJson<Contract>(contractJson),
+  pg: pool,
+  ...(process.env.PRISMA_LOG === '1'
+    ? {
+        middleware: [
+          {
+            name: 'query-log',
+            familyId: 'sql',
+            beforeEncode(plan) {
+              console.info('[modern-admin/prisma]', plan.sql)
+            },
+          },
+        ],
+      }
+    : {}),
 })
+
+export const {
+  client: prisma,
+  dmmf,
+  readOnlyQuery,
+} = prisma8Client(db, {
+  rawAnalytics: true,
+})
+
+export async function closeDatabase(): Promise<void> {
+  try {
+    await db.close()
+  } finally {
+    await pool.end()
+  }
+}
 
 export type AppPrismaClient = typeof prisma

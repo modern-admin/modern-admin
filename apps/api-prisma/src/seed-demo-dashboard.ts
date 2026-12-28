@@ -2,7 +2,6 @@ import { dashboardBlobZ, uuidv7, type ChartDefInput, type TimeRange } from '@mod
 import { PrismaAnalyticsRollupStore } from '@modern-admin/system-prisma'
 import { prisma } from './db.js'
 import { DEMO_PROBES_RESOURCE, demoDashboardEnabled } from './demo-probes.module.js'
-import type { Prisma } from './generated/prisma/client'
 
 const hour = 3_600_000
 const day = 24 * hour
@@ -11,8 +10,16 @@ const demoKey = { scope: 'global', scopeId: '', key: 'demo:dashboard:v1' }
 const dashboardKey = { ...demoKey, key: 'dashboard:v1' }
 const sampleInterval = 5 * 60_000
 
-function probeSamples(start: number, end: number): Prisma.DemoProbeCreateManyInput[] {
-  const samples: Prisma.DemoProbeCreateManyInput[] = []
+function probeSamples(start: number, end: number) {
+  const samples: {
+    id: string
+    service: (typeof services)[number]
+    observedAt: Date
+    available: boolean
+    latencyMs: number
+    uptimeSec: number
+    batteryPct: number
+  }[] = []
   const fineStart = end - day + sampleInterval
   function addSamplesAt(time: number) {
     const minute = Math.floor((time % day) / 60_000)

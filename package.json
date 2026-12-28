@@ -37,6 +37,7 @@
     "db:migrate": "bun run --cwd apps/api-prisma prisma:deploy",
     "db:status": "bun run --cwd apps/api-prisma prisma:status",
     "db:generate": "bun run --cwd apps/api-prisma prisma:generate",
+    "db:sign": "bun run --cwd apps/api-prisma prisma:sign",
     "db:seed": "bun run --cwd apps/api-prisma db:seed",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",

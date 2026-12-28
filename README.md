@@ -62,7 +62,7 @@ for queued jobs, form submissions and dashboard review.
 | Frontend     | Vite 8 + React 19 + TanStack Router 1.x           |
 | UI           | shadcn/ui, Tailwind CSS 4 (CSS-first), Recharts 3 |
 | Backend      | NestJS 12+ (REST + GraphQL + WebSocket + OpenAPI) |
-| ORMs         | Prisma 7+, Drizzle 0.45+                          |
+| ORMs         | Prisma 8, Drizzle 0.45+                           |
 | Auth         | Better Auth 1.7+ (cookies + API keys)             |
 | Cache        | Redis (backend) + TanStack Query 5 (frontend)     |
 | Queue        | BullMQ + `@nestjs/bullmq` (jobs, cron, webhooks)  |
@@ -78,7 +78,7 @@ for queued jobs, form submissions and dashboard review.
 modern-admin/
 ├── apps/
 │   ├── _shared/                   — shared admin config for the reference apps
-│   ├── api-prisma/                — NestJS reference app (Postgres + Prisma 7)
+│   ├── api-prisma/                — NestJS reference app (Postgres + Prisma 8)
 │   ├── web/                       — Vite + React 19 reference SPA
 │   └── e2e/                       — Playwright e2e tests
 ├── packages/
@@ -91,7 +91,7 @@ modern-admin/
 │   ├── ui/                        — 40+ i18n-unaware shadcn primitives + charts + themes
 │   ├── web/                       — pre-built React SPA (mountable or standalone)
 │   ├── i18n/                      — 9 locales (~480 keys each)
-│   ├── adapter-prisma/            — Prisma 7 adapter
+│   ├── adapter-prisma/            — Prisma ORM adapter
 │   ├── adapter-drizzle/           — Drizzle 0.45 adapter
 │   ├── auth-better-auth/          — Better Auth integration
 │   ├── cache-redis/               — Redis cache + pub/sub invalidation

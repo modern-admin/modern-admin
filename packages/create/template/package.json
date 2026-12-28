@@ -7,11 +7,11 @@
     "dev": "bun --watch run src/main.ts",
     "start": "bun run src/main.ts",
     "build": "tsc",
-    "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate dev",
-    "db:deploy": "prisma migrate deploy",
-    "db:push": "prisma db push",
-    "db:studio": "prisma studio",
+    "db:generate": "bun run --bun prisma contract emit",
+    "db:migrate": "bun run --bun prisma migration plan",
+    "db:deploy": "bun run --bun prisma db migrate",
+    "db:push": "bun run --bun prisma db update",
+    "db:studio": "bun run --bun prisma studio",
     "auth:secret": "bun --print 'Array.from(crypto.getRandomValues(new Uint8Array(32))).map(b => b.toString(16).padStart(2, \"0\")).join(\"\")'"
   },
   "dependencies": {
@@ -27,18 +27,22 @@
     "@nestjs/common": "12.7.6",
     "@nestjs/core": "12.7.6",
     "@nestjs/platform-express": "12.7.6",
-    "@prisma/adapter-pg": "7.10.1",
-    "@prisma/client": "7.10.1",
-    "@prisma/client-runtime-utils": "7.10.1",
-    "@prisma/internals": "7.10.1",
+    "@prisma/orm-family-sql": "8.0.1",
+    "@prisma/orm-framework": "8.0.1",
+    "@prisma/orm-postgres": "8.0.1",
+    "@prisma/orm-target-postgres": "8.0.1",
+    "@prisma/orm-toolchain": "8.0.1",
     "better-auth": "1.7.32",
     "ioredis": "6.2.0",
+    "pg": "8.23.1",
     "reflect-metadata": "0.2.2",
-    "rxjs": "7.8.2"
+    "rxjs": "7.8.2",
+    "temporal-polyfill": "1.0.9"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
-    "prisma": "7.10.1",
+    "@types/pg": "8.23.1",
+    "prisma": "8.0.1",
     "typescript": "7.1.2"
   }
 }

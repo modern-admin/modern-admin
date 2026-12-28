@@ -105,30 +105,34 @@ describe('scaffold template versions', () => {
       expect(Object.values(deps).every((range) => /^\^\d+\.\d+\.\d+$/.test(range))).toBe(true)
     })
 
-    test('Prisma CLI loads the generated config and validates the schema without a database', async () => {
+    test('Prisma 8 emits the scaffolded contract without a database', async () => {
       await scaffold({
         name: 'prisma-config-test',
         templateDir,
         targetDir,
         variables: frameworkVersionVariables(),
       })
-      await symlink(join(packageDir, 'node_modules'), join(targetDir, 'node_modules'), 'dir')
-      const child = Bun.spawn(
-        [process.execPath, Bun.resolveSync('prisma/build/index.js', packageDir), 'validate'],
-        {
-          cwd: targetDir,
-          env: { ...process.env, DATABASE_URL: 'postgresql://localhost:1/schema_contract' },
-          stdout: 'pipe',
-          stderr: 'pipe',
-        },
+      await symlink(
+        join(packageDir, '../../apps/api-prisma/node_modules'),
+        join(targetDir, 'node_modules'),
+        'dir',
       )
+      const child = Bun.spawn([process.execPath, 'run', 'db:generate'], {
+        cwd: targetDir,
+        env: { ...process.env, DATABASE_URL: 'postgresql://localhost:1/schema_contract' },
+        stdout: 'pipe',
+        stderr: 'pipe',
+      })
       const [exitCode, stdout, stderr] = await Promise.all([
         child.exited,
         new Response(child.stdout).text(),
         new Response(child.stderr).text(),
       ])
       expect(exitCode, stdout + stderr).toBe(0)
-      expect(stderr).toContain('Loaded Prisma config from prisma.config.ts')
+      const contract = JSON.parse(
+        await readFile(join(targetDir, 'src/generated/prisma/contract.json'), 'utf8'),
+      )
+      expect(contract.domain.namespaces.public.models.MaApiKey).toBeDefined()
     }, 15_000)
   })
 })

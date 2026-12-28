@@ -1,22 +1,21 @@
 // Better Auth instance for the Prisma + Postgres reference app.
 //
 // The flavour-specific bit is the database slot: instead of a free-standing
-// SQLite handle, we hand Better Auth a `prismaAdapter` pointed at the
-// host's PrismaClient. All auth tables (`user`, `session`, `account`,
+// SQLite handle, we hand Better Auth the PostgreSQL pool shared with Prisma.
+// All auth tables (`user`, `session`, `account`,
 // `apikey`) live in the same Postgres database the rest of the app uses
 // — one connection pool, one migration history, one source of truth.
 //
 // All shared bits (api-key plugin, social providers, baseURL/trustedOrigins,
 // email-and-password, globalThis publishing) come from `@modern-admin/app-shared`.
 
-import { prismaAdapter } from 'better-auth/adapters/prisma'
 import { buildBetterAuth, seedDemoUser as runSeedDemoUser } from '@modern-admin/app-shared'
-import { prisma } from './db.js'
+import { db, pool } from './db.js'
 import type { CurrentAdmin } from '@modern-admin/core'
 import { admin } from 'better-auth/plugins'
 
 const built = buildBetterAuth({
-  database: prismaAdapter(prisma, { provider: 'postgresql' }),
+  database: pool,
   emailAndPassword: process.env.SSO_ONLY !== 'true',
   oidcSsoProviders: process.env.SSO_ISSUER
     ? [
@@ -30,13 +29,6 @@ const built = buildBetterAuth({
         },
       ]
     : [],
-  modelNames: {
-    user: 'maUser',
-    session: 'maSession',
-    account: 'maAccount',
-    verification: 'maVerification',
-    apikey: 'maApiKey',
-  },
   extraPlugins: [
     admin({
       defaultRole: process.env.DEMO_ADMIN_ROLE ?? 'admin',
@@ -44,7 +36,7 @@ const built = buildBetterAuth({
   ],
 })
 
-export const auth = built.auth
+export const auth: ReturnType<typeof buildBetterAuth>['auth'] = built.auth
 
 /** Seed the reference demo admin so the login screen has known credentials. */
 export const seedDemoUser = (): Promise<void> =>
@@ -52,18 +44,9 @@ export const seedDemoUser = (): Promise<void> =>
 
 /** Resolve active operators for jobs that run outside their session. */
 export async function resolveCurrentAdmin(id: string): Promise<CurrentAdmin | null> {
-  const user = await prisma.maUser.findUnique({
-    where: { id },
-    select: {
-      id: true,
-      role: true,
-      email: true,
-      name: true,
-      image: true,
-      banned: true,
-      banExpires: true,
-    },
-  })
+  const user = await db.orm.public.MaUser.where({ id })
+    .select('id', 'role', 'email', 'name', 'image', 'banned', 'banExpires')
+    .first()
   if (!user || (user.banned && (!user.banExpires || user.banExpires > new Date()))) return null
   return {
     id: user.id,

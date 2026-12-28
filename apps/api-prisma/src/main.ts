@@ -6,9 +6,8 @@
 //     via `bun run prisma:migrate` (dev) / `prisma:deploy` (prod). The
 //     same migration history covers both Better Auth tables and the
 //     Modern Admin Ma* tables (they live in one `schema.prisma`).
-//   - The PrismaClient is instantiated once in `db.ts` and shared by
-//     Better Auth, the Modern Admin Prisma adapter, and the system
-//     stores — one connection pool, one source of truth.
+//   - Better Auth, the Prisma adapter and the system stores share the
+//     PostgreSQL pool instantiated in `db.ts`.
 //   - Idempotent demo seed runs when `SEED_DEMO=1` (Playwright e2e
 //     boots the app with that flag set).
 

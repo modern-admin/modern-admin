@@ -34,7 +34,7 @@ ensureDatabaseUrl()
 /**
  * Playwright config for the Modern Admin reference apps. Two web servers
  * boot in parallel: the NestJS API in `apps/api-prisma` (port 3001,
- * Prisma 7 + Postgres) and the Vite-served React SPA in `apps/web`
+ * Prisma + Postgres) and the Vite-served React SPA in `apps/web`
  * (port 5173). Tests target the SPA URL.
  *
  * The Postgres database is provisioned via `bun run docker:up` (see

@@ -15,14 +15,13 @@ import { betterAuth } from 'better-auth'
 import { APIError } from 'better-auth/api'
 import { apiKey } from '@better-auth/api-key'
 import { admin } from 'better-auth/plugins'
-import { prismaAdapter } from 'better-auth/adapters/prisma'
 import { uuidv7, type ILogStore } from '@modern-admin/core'
 import {
   accountIdentityPlugin,
   oauthCallbackReplayPlugin,
   oidcSsoPlugin,
 } from '@modern-admin/auth-better-auth'
-import { prisma } from './db.js'
+import { pool } from './db.js'
 
 const port = Number(process.env.PORT ?? 3001)
 const baseURL = process.env.BETTER_AUTH_URL ?? `http://localhost:${port}`
@@ -57,15 +56,10 @@ export const auth = betterAuth({
   baseURL,
   basePath: '/admin/api/auth',
   secret: process.env.BETTER_AUTH_SECRET,
-  database: prismaAdapter(prisma, { provider: 'postgresql' }),
-  // Map Better Auth's logical tables onto our Prisma model names. The
-  // `@@map("ma_user")` directives in schema.prisma take care of the
-  // physical table names. Better Auth's prismaAdapter resolves these
-  // strings against the Prisma client's delegate keys, not the
-  // underlying tables — use the lower-camel-case delegate names.
-  user: { modelName: 'maUser' },
-  session: { modelName: 'maSession' },
-  verification: { modelName: 'maVerification' },
+  database: pool,
+  user: { modelName: 'ma_user' },
+  session: { modelName: 'ma_session' },
+  verification: { modelName: 'ma_verification' },
   emailAndPassword: {
     enabled: process.env.SSO_ONLY !== 'true',
     // Public registration disabled. New admins are added from inside
@@ -77,7 +71,7 @@ export const auth = betterAuth({
   // to create a fresh one. Combined with the `user.create.before` hook
   // below, this makes `ma_user` itself the allowlist.
   account: {
-    modelName: 'maAccount',
+    modelName: 'ma_account',
     accountLinking: {
       enabled: true,
       // Defaults to every active OAuth provider. Narrow this list if
@@ -101,7 +95,7 @@ export const auth = betterAuth({
       requireName: true,
       enableSessionForAPIKeys: true,
       rateLimit: { enabled: false },
-      schema: { apikey: { modelName: 'maApiKey' } },
+      schema: { apikey: { modelName: 'ma_apikey' } },
     }),
     // Admin plugin — required for role-based gating. It both declares
     // the `role` column on MaUser and (crucially) attaches `role` to

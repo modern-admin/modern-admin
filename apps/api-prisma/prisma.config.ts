@@ -1,17 +1,22 @@
+import {
+  defineConfig,
+  postgres18,
+  postgresDriver,
+  prisma7Schema,
+} from '@prisma/orm-postgres/config'
 import dotenv from 'dotenv'
 import dotenvExpand from 'dotenv-expand'
-import { defineConfig, env } from 'prisma/config'
+import { definePrismaConfig } from 'prisma/config'
 
-const result = dotenv.config()
-dotenvExpand.expand(result)
+dotenvExpand.expand(dotenv.config())
 
-export default defineConfig({
-  typedSql: {
-    path: 'prisma/sql',
-  },
-  schema: 'prisma',
-  migrations: { path: 'prisma/migrations' },
-  datasource: {
-    url: env('DATABASE_URL'),
-  },
+export default definePrismaConfig({
+  orm: defineConfig({
+    contract: prisma7Schema('prisma', {
+      requiredCapabilities: [...postgres18, ...postgresDriver],
+    }),
+    output: 'src/generated/prisma8',
+    db: { connection: process.env.DATABASE_URL },
+    migrations: { dir: 'prisma8/migrations' },
+  }),
 })

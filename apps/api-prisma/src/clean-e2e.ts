@@ -32,7 +32,7 @@
 //   bun run --filter @modern-admin/app-api-prisma db:clean-e2e         # dry run
 //   bun run --filter @modern-admin/app-api-prisma db:clean-e2e:apply   # delete
 
-import { prisma } from './db.js'
+import { closeDatabase, db, prisma } from './db.js'
 
 /** Ids minted by `seed-demo.ts` — never touched. */
 const SEED_ID_PREFIX = '00000000-'
@@ -139,8 +139,8 @@ async function findDanglingSystemRows(
   }
 
   const [history, log] = await Promise.all([
-    prisma.maHistory.findMany({ select: { id: true, resourceId: true, recordId: true } }),
-    prisma.maLog.findMany({ select: { id: true, resourceId: true, recordId: true } }),
+    db.orm.public.MaHistory.select('id', 'resourceId', 'recordId').all(),
+    db.orm.public.MaLog.select('id', 'resourceId', 'recordId').all(),
   ])
 
   return {
@@ -224,11 +224,11 @@ async function main(): Promise<void> {
   }
 }
 
-main()
-  .catch((err: unknown) => {
-    console.error('[clean-e2e] failed:', err)
-    process.exitCode = 1
-  })
-  .finally(() => {
-    void prisma.$disconnect()
-  })
+try {
+  await main()
+} catch (error) {
+  console.error('[clean-e2e] failed:', error)
+  process.exitCode = 1
+} finally {
+  await closeDatabase()
+}
