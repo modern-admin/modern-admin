@@ -15,3 +15,6 @@
 Update NestJS, Better Auth, BullMQ, the AI SDK, A2UI, Radix UI, TanStack, and Vite
 to newer stable releases. Keep previously supported peer versions and add the
 new versions to the supported ranges. Refresh the corresponding scaffold dependencies.
+
+Keep the AI assistant panel open when reopened during its exit animation, and
+restore keyboard focus to the launcher when the panel closes.
