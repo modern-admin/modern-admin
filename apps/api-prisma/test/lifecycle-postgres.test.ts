@@ -8,11 +8,15 @@ import {
   RecordConflictError,
   uuidv7,
   type RecordActionResponse,
+  type RollupEntry,
 } from '@modern-admin/core'
 import { buildGraphqlSchema, createContext } from '@modern-admin/graphql'
+import { PrismaAnalyticsRollupStore, PrismaConfigStore } from '@modern-admin/system-prisma'
 import { defineContract, postgres18, postgresDriver } from '@prisma/orm-postgres/contract-builder'
 import postgres from '@prisma/orm-postgres/runtime'
+import { contractFromJson } from '@prisma/orm-postgres/static'
 import { graphql } from 'graphql'
+import contractJson from '../src/generated/prisma8/contract.json' with { type: 'json' }
 
 const url = process.env.MODERN_ADMIN_PRISMA_TEST_URL
 
@@ -25,7 +29,7 @@ async function fixture() {
         Customer: model('Customer', {
           namespace: schema,
           fields: {
-            id: field.column(type.String()).id(),
+            id: field.column(type.Uuid()).id(),
             email: field.column(type.String()),
             name: field.column(type.String()),
             phone: field.column(type.String()).optional(),
@@ -52,7 +56,7 @@ async function fixture() {
   try {
     await sql.unsafe('CREATE SCHEMA "' + schema + '"')
     await sql.unsafe(`CREATE TABLE "${schema}".customer (
-      id text PRIMARY KEY, name text NOT NULL, email text UNIQUE NOT NULL,
+      id uuid PRIMARY KEY, name text NOT NULL, email text UNIQUE NOT NULL,
       phone text, birthday timestamp(3)
     )`)
   } catch (error) {
@@ -60,6 +64,7 @@ async function fixture() {
     throw error
   }
   return {
+    client,
     resource: new PrismaResource({ client, model }),
     labelField: 'name',
     input: (name: string) => ({ id: uuidv7(), name, email: uuidv7() + '@example.test' }),
@@ -71,6 +76,28 @@ async function fixture() {
 
 describe.skipIf(!url)('official Prisma adapter contract on PostgreSQL', () => {
   for (const check of adapterContractTests(fixture)) test(check.name, check.run)
+
+  test('supports text operations on native PostgreSQL UUID columns', async () => {
+    const { client, resource, input, dispose } = await fixture()
+    try {
+      const data = input('UUID filter')
+      const { id } = data
+      await resource.create(data)
+      expect((await resource.search(id.slice(-8), ['id'])).map((row) => row.id())).toEqual([id])
+
+      const filter = { mode: 'insensitive' }
+      for (const predicate of [
+        { startsWith: id.slice(0, 8) },
+        { endsWith: id.slice(-8) },
+        { equals: id.toUpperCase() },
+        { in: [id.toUpperCase()] },
+      ]) {
+        expect(await client.customer.count({ where: { id: { ...filter, ...predicate } } })).toBe(1)
+      }
+    } finally {
+      await dispose()
+    }
+  })
 
   test('uses the database revision in conditional edits and scopes archived rows', async () => {
     const { resource, input, dispose } = await fixture()
@@ -125,6 +152,74 @@ describe.skipIf(!url)('official Prisma adapter contract on PostgreSQL', () => {
       expect((await show()).record.params.name).toBe('Updated')
     } finally {
       await dispose()
+    }
+  })
+
+  test('preserves config and rollup write fencing through Prisma 8', async () => {
+    const db = postgres({ contract: contractFromJson(contractJson), url: url! })
+    const { client } = prisma8Client(db)
+    const config = new PrismaConfigStore(client.maConfig)
+    const rollups = new PrismaAnalyticsRollupStore(client)
+    const resource = `adapter_contract_${uuidv7()}`
+    try {
+      const initial = { revision: 1 }
+      const create = () =>
+        config.compareAndSet('resource', resource, 'dashboard', undefined, initial)
+      expect((await Promise.all([create(), create()])).sort()).toEqual([false, true])
+      const write = (revision: number) =>
+        config.compareAndSet('resource', resource, 'dashboard', initial, { revision })
+      const writes = await Promise.all([write(2), write(3)])
+      expect(writes.filter(Boolean)).toHaveLength(1)
+      expect(await config.get('resource', resource, 'dashboard')).toEqual({
+        revision: writes[0] ? 2 : 3,
+      })
+
+      const rollback = new Error('test rollback')
+      const transaction = client.$transaction(async (tx) => {
+        const store = new PrismaConfigStore(tx.maConfig)
+        await store.compareAndSet('resource', resource, 'rollback', undefined, initial)
+        throw rollback
+      })
+      await expect(transaction).rejects.toBe(rollback)
+      expect(await config.get('resource', resource, 'rollback')).toBeUndefined()
+
+      const key = {
+        resource,
+        definitionHash: 'definition',
+        scopeHash: 'scope',
+        grain: 'hour' as const,
+      }
+      const range = {
+        from: new Date('2026-01-01T00:00:00Z'),
+        until: new Date('2026-01-01T01:00:00Z'),
+      }
+      const entry: RollupEntry = {
+        ...key,
+        id: uuidv7(),
+        dateField: 'date',
+        bucketStart: range.from,
+        computedAt: range.until,
+        groups: [],
+      }
+      const version = await rollups.version(resource)
+      expect(
+        await Promise.all([
+          rollups.publish(resource, version, [entry]),
+          rollups.publish(resource, version, [{ ...entry, id: uuidv7() }]),
+        ]),
+      ).toEqual([true, true])
+      expect(await rollups.read(key, range)).toHaveLength(1)
+      await rollups.invalidate(resource)
+      expect(await rollups.publish(resource, version, [entry])).toBe(false)
+      expect(await rollups.read(key, range)).toEqual([])
+    } finally {
+      try {
+        await client.maConfig.deleteMany({ where: { scope: 'resource', scopeId: resource } })
+        await client.maAnalyticsRollup.deleteMany({ where: { resource } })
+        await client.maAnalyticsState.deleteMany({ where: { resource } })
+      } finally {
+        await db.close()
+      }
     }
   })
 })

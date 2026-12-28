@@ -148,6 +148,7 @@ function fieldCondition(
   const json = column.dataType === 'pg/jsonb' || column.dataType === 'pg/json'
   const filters = isObject(condition) ? condition : { equals: condition }
   const insensitive = filters.mode === 'insensitive'
+  const text = column.dataType === 'pg/uuid' ? raw`${field}::text`.returns('pg/text@1') : field
   const results: Condition[] = []
   for (const [operator, value] of Object.entries(filters)) {
     if (operator === 'mode' || value === undefined) continue
@@ -161,7 +162,7 @@ function fieldCondition(
             ),
           )
         } else if (insensitive && typeof value === 'string') {
-          results.push(raw`lower(${field}) = lower(${value})`.returns('pg/bool@1'))
+          results.push(raw`lower(${text}) = lower(${value})`.returns('pg/bool@1'))
         } else results.push(field.eq(inputValue(column, value)))
         break
       case 'not':
@@ -193,7 +194,7 @@ function fieldCondition(
           )
         } else if (insensitive && value.every((part) => typeof part === 'string')) {
           const matches = or(
-            ...value.map((part) => raw`lower(${field}) = lower(${part})`.returns('pg/bool@1')),
+            ...value.map((part) => raw`lower(${text}) = lower(${part})`.returns('pg/bool@1')),
           )
           results.push(operator === 'in' ? matches : not(matches))
         } else results.push(field[operator](value.map((entry) => inputValue(column, entry))))
@@ -206,8 +207,8 @@ function fieldCondition(
         const pattern = `${operator === 'startsWith' ? '' : '%'}${value}${operator === 'endsWith' ? '' : '%'}`
         results.push(
           insensitive
-            ? raw`${field} ILIKE ${pattern}`.returns('pg/bool@1')
-            : raw`${field} LIKE ${pattern}`.returns('pg/bool@1'),
+            ? raw`${text} ILIKE ${pattern}`.returns('pg/bool@1')
+            : raw`${text} LIKE ${pattern}`.returns('pg/bool@1'),
         )
         break
       }
