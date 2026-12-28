@@ -22,6 +22,7 @@ import {
   SheetDescription,
   SheetHeader,
   SheetTitle,
+  SheetTrigger,
   Textarea,
   Spinner,
 } from '@modern-admin/ui'
@@ -115,6 +116,7 @@ export function AiAssistantWidget(): React.ReactElement | null {
   const [panelWidth, setPanelWidth] = React.useState(DEFAULT_PANEL_WIDTH)
   const [viewportWidth, setViewportWidth] = React.useState(0)
   const panel = React.useRef<HTMLDivElement>(null)
+  const panelTrigger = React.useRef<HTMLButtonElement>(null)
   const panelId = React.useId()
   const resizeDrag = React.useRef<{ pointerId: number; x: number; width: number } | null>(null)
   React.useEffect(() => {
@@ -404,29 +406,35 @@ export function AiAssistantWidget(): React.ReactElement | null {
   }
 
   return (
-    <>
-      <div className="fixed bottom-4 right-4 z-40">
-        <Button
-          onClick={() => setOpen(true)}
-          aria-label={t('aiAssistant:fab.label')}
-          className={
-            'group h-10 min-w-10 max-w-10 rounded-full pl-3 pr-3 shadow-lg ' +
-            'justify-end gap-0 overflow-hidden opacity-70 hover:opacity-100 ' +
-            'transition-[max-width,padding-left,opacity] duration-200 ease-in-out ' +
-            'hover:max-w-36 hover:pl-4'
-          }
-        >
-          <span className="max-w-0 overflow-hidden whitespace-nowrap text-sm font-medium transition-[max-width,padding-right] duration-200 ease-in-out group-hover:max-w-[5rem] group-hover:pr-2">
-            {t('aiAssistant:fab.short')}
-          </span>
-          <MessageSquare className="size-4 shrink-0" />
-        </Button>
-      </div>
+    <div className="fixed bottom-4 right-4 z-40">
       <Sheet open={open} onOpenChange={setOpen}>
+        <SheetTrigger asChild>
+          <Button
+            ref={panelTrigger}
+            aria-label={t('aiAssistant:fab.label')}
+            className={
+              'group h-10 min-w-10 max-w-10 rounded-full pl-3 pr-3 shadow-lg ' +
+              'justify-end gap-0 overflow-hidden opacity-70 hover:opacity-100 ' +
+              'transition-[max-width,padding-left,opacity] duration-200 ease-in-out ' +
+              'hover:max-w-36 hover:pl-4'
+            }
+          >
+            <span className="max-w-0 overflow-hidden whitespace-nowrap text-sm font-medium transition-[max-width,padding-right] duration-200 ease-in-out group-hover:max-w-[5rem] group-hover:pr-2">
+              {t('aiAssistant:fab.short')}
+            </span>
+            <MessageSquare className="size-4 shrink-0" />
+          </Button>
+        </SheetTrigger>
         <SheetContent
           id={panelId}
           ref={panel}
           hideCloseButton
+          onPointerDownOutside={(event) => {
+            // Radix can dismiss on a pointer event from the trigger during exit.
+            if (event.target instanceof Node && panelTrigger.current?.contains(event.target)) {
+              event.preventDefault()
+            }
+          }}
           className="flex w-full flex-col gap-0 sm:max-w-(--assistant-panel-width)"
           style={
             {
@@ -765,6 +773,6 @@ export function AiAssistantWidget(): React.ReactElement | null {
           </div>
         </SheetContent>
       </Sheet>
-    </>
+    </div>
   )
 }

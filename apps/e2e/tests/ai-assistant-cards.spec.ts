@@ -226,6 +226,7 @@ test('AI assistant panel resizes from its left edge and fits a narrow viewport',
   await expect.poll(panelWidth).toBe(1152)
   await panel.getByRole('button', { name: 'Close', exact: true }).click()
   await openAssistant.click()
+  await expect(panel).toHaveAttribute('data-state', 'open')
   await expect.poll(panelWidth).toBe(1152)
 
   await page.setViewportSize({ width: 800, height: 840 })
@@ -233,4 +234,8 @@ test('AI assistant panel resizes from its left edge and fits a narrow viewport',
   await page.setViewportSize({ width: 375, height: 840 })
   await expect(handle).toBeHidden()
   await expect.poll(panelWidth).toBe(375)
+
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(openAssistant).toBeFocused()
 })
