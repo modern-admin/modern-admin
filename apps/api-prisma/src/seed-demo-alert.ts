@@ -1,7 +1,7 @@
 import type { AnalyticsAlertsService } from '@modern-admin/nest'
 import type { IConfigStore } from '@modern-admin/core'
 import { resolveCurrentAdmin } from './auth.js'
-import { prisma } from './db.js'
+import { db } from './db.js'
 import { DEMO_PROBES_RESOURCE } from './demo-probes.module.js'
 
 const marker = 'demo:analytics-alert:v1'
@@ -11,10 +11,11 @@ export async function seedDemoAlert(
   store?: IConfigStore,
 ): Promise<void> {
   if (!store?.compareAndSet) return
-  const demo = await prisma.maUser.findUnique({
-    where: { email: process.env.DEMO_ADMIN_EMAIL ?? 'admin@example.com' },
-    select: { id: true },
+  const demo = await db.orm.public.MaUser.where({
+    email: process.env.DEMO_ADMIN_EMAIL ?? 'admin@example.com',
   })
+    .select('id')
+    .first()
   if (!demo) return
   const principal = await resolveCurrentAdmin(demo.id)
   if (!principal) return

@@ -5,7 +5,7 @@ dist
 .env.*
 !.env.example
 *.log
-prisma/migrations/.lock
+migrations/app/refs/db.json
 .tsbuildinfo
-# Prisma 7 client output (regenerate with `bun run db:generate`)
+# Prisma contract output (regenerate with `bun run db:generate`)
 src/generated/

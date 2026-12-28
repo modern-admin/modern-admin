@@ -18,13 +18,6 @@
 //
 // Migration: `bun run prisma:migrate` (dev) or `bun run prisma:deploy` (prod).
 
-generator client {
-  provider = "prisma-client"
-  // Pin to a project-local output to avoid clobbering global node_modules
-  // in a monorepo where multiple Prisma schemas may coexist.
-  output   = "../src/generated/prisma"
-}
-
 datasource db {
   provider = "postgresql"
 }

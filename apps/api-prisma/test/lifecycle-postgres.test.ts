@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { SQL } from 'bun'
-import { PrismaResource, type DmmfModel } from '@modern-admin/adapter-prisma'
+import { PrismaResource } from '@modern-admin/adapter-prisma'
+import { prisma8Client } from '@modern-admin/adapter-prisma/prisma8'
 import {
   adapterContractTests,
   ModernAdmin,
@@ -9,23 +10,40 @@ import {
   type RecordActionResponse,
 } from '@modern-admin/core'
 import { buildGraphqlSchema, createContext } from '@modern-admin/graphql'
-import { PrismaPg } from '@prisma/adapter-pg'
-import internals from '@prisma/internals'
+import { defineContract, postgres18, postgresDriver } from '@prisma/orm-postgres/contract-builder'
+import postgres from '@prisma/orm-postgres/runtime'
 import { graphql } from 'graphql'
-import { PrismaClient } from '../src/generated/prisma/client'
 
 const url = process.env.MODERN_ADMIN_PRISMA_TEST_URL
 
 async function fixture() {
-  const datamodel = await Bun.file(new URL('../prisma/schema.prisma', import.meta.url)).text()
-  const dmmf = await internals.getDMMF({ datamodel })
-  const model = dmmf.datamodel.models.find((entry) => entry.name === 'Customer')! as DmmfModel
   const schema = 'adapter_contract_' + uuidv7().replaceAll('-', '')
+  const contract = defineContract(
+    { requiredCapabilities: [...postgres18, ...postgresDriver], namespaces: [schema] },
+    ({ field, model, type }) => ({
+      models: {
+        Customer: model('Customer', {
+          namespace: schema,
+          fields: {
+            id: field.column(type.String()).id(),
+            email: field.column(type.String()),
+            name: field.column(type.String()),
+            phone: field.column(type.String()).optional(),
+            birthday: field
+              .column(type.DateTime({ as: 'jsDate', storage: 'timestamp', precision: 3 }))
+              .optional(),
+          },
+        }).sql({ table: 'customer' }),
+      },
+    }),
+  )
   const sql = new SQL(url!)
-  const client = new PrismaClient({ adapter: new PrismaPg({ connectionString: url }, { schema }) })
+  const db = postgres({ contract, url: url!, verifyContractSignature: false })
+  const { client, dmmf } = prisma8Client(db)
+  const model = dmmf.datamodel.models.find((entry) => entry.name === 'Customer')!
   const dispose = async () => {
     try {
-      await client.$disconnect()
+      await db.close()
       await sql.unsafe('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE')
     } finally {
       await sql.close()
@@ -33,16 +51,10 @@ async function fixture() {
   }
   try {
     await sql.unsafe('CREATE SCHEMA "' + schema + '"')
-    const namespace = '"' + schema + '"'
-    await sql.unsafe(
-      `CREATE TYPE ${namespace}."CustomerTier" AS ENUM ('free', 'pro', 'enterprise')`,
-    )
-    await sql.unsafe(`CREATE TABLE ${namespace}.customer (LIKE public.customer INCLUDING ALL)`)
-    await sql.unsafe(`ALTER TABLE ${namespace}.customer ALTER COLUMN tier DROP DEFAULT`)
-    await sql.unsafe(
-      `ALTER TABLE ${namespace}.customer ALTER COLUMN tier TYPE ${namespace}."CustomerTier" USING tier::text::${namespace}."CustomerTier"`,
-    )
-    await sql.unsafe(`ALTER TABLE ${namespace}.customer ALTER COLUMN tier SET DEFAULT 'free'`)
+    await sql.unsafe(`CREATE TABLE "${schema}".customer (
+      id text PRIMARY KEY, name text NOT NULL, email text UNIQUE NOT NULL,
+      phone text, birthday timestamp(3)
+    )`)
   } catch (error) {
     await dispose()
     throw error

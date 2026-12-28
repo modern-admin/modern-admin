@@ -1,7 +1,7 @@
 {
   "name": "@modern-admin/adapter-prisma",
   "version": "0.17.2",
-  "description": "Prisma 7 adapter for Modern Admin — implements BaseDatabase/BaseResource on top of PrismaClient.",
+  "description": "Prisma ORM adapter for Modern Admin resources on PostgreSQL.",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/adapter-prisma#readme",
   "keywords": [
     "modern-admin",
@@ -26,6 +26,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./prisma8": {
+      "types": "./src/prisma8.ts",
+      "default": "./src/prisma8.ts"
     }
   },
   "files": [
@@ -41,6 +45,10 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      },
+      "./prisma8": {
+        "types": "./dist/prisma8.d.ts",
+        "default": "./dist/prisma8.js"
       }
     }
   },
@@ -50,16 +58,21 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@modern-admin/core": "workspace:^"
+    "@modern-admin/core": "workspace:^",
+    "sql-template-tag": "5.2.1"
   },
   "devDependencies": {
     "@modern-admin/tsconfig": "workspace:*",
-    "@prisma/client": "7.10.1",
+    "@prisma/orm-postgres": "8.0.1",
     "@types/bun": "1.5.0",
-    "prisma": "7.10.1",
     "typescript": "7.1.2"
   },
   "peerDependencies": {
-    "@prisma/client": "7.10.1"
+    "@prisma/orm-postgres": "8.0.1"
+  },
+  "peerDependenciesMeta": {
+    "@prisma/orm-postgres": {
+      "optional": true
+    }
   }
 }

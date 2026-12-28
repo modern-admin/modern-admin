@@ -7,8 +7,8 @@ separate frontend deployment is required.
 
 ## What's wired out of the box
 
-- **Prisma 7 + Postgres** via `@modern-admin/adapter-prisma` and the
-  `@prisma/adapter-pg` driver adapter.
+- **Prisma 8 + PostgreSQL** via `@modern-admin/adapter-prisma` and
+  `@prisma/orm-postgres`.
 - **Better Auth** (email/password + API keys) via `@modern-admin/auth-better-auth`.
 - **Static SPA** at `/admin` via `@modern-admin/web`.
 - **Optional Redis cache** for cross-instance invalidation.
@@ -36,9 +36,10 @@ docker compose up -d
 # 3. Install packages
 bun install
 
-# 4. Generate Prisma client and apply migrations
+# 4. Emit the Prisma contract, plan the initial migration and apply it
 bun run db:generate
-bun run db:migrate
+bun run db:migrate --name initial
+bun run db:deploy
 
 # 5. Run
 bun run dev
@@ -73,55 +74,53 @@ one credential account:
 
 ```ts
 // prisma/seed.ts
-import { PrismaPg } from '@prisma/adapter-pg'
 import { isCredentialAccountIdentity } from '@modern-admin/auth-better-auth'
 import { uuidv7 } from '@modern-admin/core'
 import { hashPassword } from 'better-auth/crypto'
-import { PrismaClient } from '../src/generated/prisma/client.js'
+import { closeDatabase, prisma } from '../src/db.js'
 
-const prisma = new PrismaClient({
-  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
-})
 const password = await hashPassword('admin12345')
 
-await prisma.$transaction(async (tx) => {
-  await tx.maRole.upsert({
-    where: { id: 'admin' },
-    update: {},
-    create: { id: 'admin', permissions: { '*': ['*'] }, isBuiltin: true },
-  })
-  const user = await tx.maUser.upsert({
-    where: { email: 'admin@example.com' },
-    update: { role: 'admin' },
-    create: {
-      id: uuidv7(),
-      name: 'Admin',
-      email: 'admin@example.com',
-      emailVerified: true,
-      role: 'admin',
-    },
-  })
-  const account = await tx.maAccount.upsert({
-    where: {
-      issuer_accountId: {
+await prisma
+  .$transaction(async (tx) => {
+    await tx.maRole.upsert({
+      where: { id: 'admin' },
+      update: {},
+      create: { id: 'admin', permissions: { '*': ['*'] }, isBuiltin: true },
+    })
+    const user = await tx.maUser.upsert({
+      where: { email: 'admin@example.com' },
+      update: { role: 'admin' },
+      create: {
+        id: uuidv7(),
+        name: 'Admin',
+        email: 'admin@example.com',
+        emailVerified: true,
+        role: 'admin',
+      },
+    })
+    const account = await tx.maAccount.upsert({
+      where: {
+        issuer_accountId: {
+          issuer: 'local:credential',
+          accountId: user.id,
+        },
+      },
+      update: {},
+      create: {
+        id: uuidv7(),
+        userId: user.id,
+        providerId: 'credential',
         issuer: 'local:credential',
         accountId: user.id,
+        password,
       },
-    },
-    update: {},
-    create: {
-      id: uuidv7(),
-      userId: user.id,
-      providerId: 'credential',
-      issuer: 'local:credential',
-      accountId: user.id,
-      password,
-    },
+    })
+    if (!isCredentialAccountIdentity(account, user.id) || account.userId !== user.id) {
+      throw new Error('Credential identity is already linked to a different account')
+    }
   })
-  if (!isCredentialAccountIdentity(account, user.id) || account.userId !== user.id) {
-    throw new Error('Credential identity is already linked to a different account')
-  }
-})
+  .finally(closeDatabase)
 ```
 
 Run with `bun run prisma/seed.ts`.
@@ -144,8 +143,9 @@ Do not merge or delete colliding users automatically.
 
 ## Adding resources
 
-1. Add the model to `prisma/schema.prisma` (or `prisma db pull` from
-   your live database) and re-run `bun run db:migrate`.
+1. Add the model to `prisma/schema.prisma`, emit the new contract with
+   `bun run db:generate`, then plan and apply the migration with
+   `bun run db:migrate --name add_model` and `bun run db:deploy`.
 2. Add a `resources` entry in `ModernAdminModule.forRoot` to customize the discovered model:
 
    ```ts
@@ -177,8 +177,7 @@ The service is stateless and horizontally scalable. Typical setup:
 - Set `REDIS_URL` so all replicas see cache invalidation events.
 - Mount `/admin` behind your main domain via a path-prefix proxy
   (e.g. `mycompany.com/admin → admin-service`).
-- Run database migrations from CI (`bun run db:deploy`, which calls
-  `prisma migrate deploy`) before cutting traffic.
+- Emit the contract and run `bun run db:deploy` from CI before cutting traffic.
 
 ## Learn more
 

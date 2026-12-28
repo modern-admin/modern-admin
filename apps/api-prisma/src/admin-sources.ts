@@ -20,8 +20,7 @@
 // is registered as "customers" and `findResource()` fails (label
 // resolution on dashboard charts being the most visible symptom).
 //
-// `Prisma.dmmf` is generated alongside the client and contains the
-// metadata for every model declared in `prisma/schema.prisma`.
+// The Prisma 8 contract contains the model metadata used by the adapter.
 
 import { registerAdminSources } from '@modern-admin/app-shared'
 import type { PrismaResourceConfig } from '@modern-admin/adapter-prisma'

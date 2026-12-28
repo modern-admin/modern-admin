@@ -23,7 +23,6 @@
 
 import { PrismaAnalyticsRollupStore } from '@modern-admin/system-prisma'
 import { prisma } from './db.js'
-import { type Prisma } from './generated/prisma/client'
 
 // ─── Env gate ────────────────────────────────────────────────────────────
 const shouldSeedDemo = (): boolean => {
@@ -359,12 +358,12 @@ export async function seedDemo(): Promise<void> {
     {
       id: 'admin',
       description: 'Full access to every resource and action.',
-      permissions: { '*': ['*'] } as Prisma.InputJsonValue,
+      permissions: { '*': ['*'] },
     },
     {
       id: 'viewer',
       description: 'Read-only access across the panel.',
-      permissions: { '*': ['list', 'show', 'search'] } as Prisma.InputJsonValue,
+      permissions: { '*': ['list', 'show', 'search'] },
     },
   ]
   for (const role of BUILTIN_ROLES) {
@@ -468,7 +467,7 @@ export async function seedDemo(): Promise<void> {
         featured: rng() > 0.7,
         locale: pick(['en', 'ru', 'de']),
         readingMinutes: 1 + rand(20),
-      } as Prisma.InputJsonValue,
+      },
       published: rng() > 0.2,
       publishedAt: recentDate(rand(365)),
     }
@@ -572,8 +571,8 @@ export async function seedDemo(): Promise<void> {
     const data = {
       name,
       region: pick(REGIONS),
-      titles: titles as Prisma.InputJsonValue,
-      previews: previews as Prisma.InputJsonValue,
+      titles,
+      previews,
       publishedAt: recentDate(rand(180), 180),
     }
     await prisma.regionalContent.upsert({

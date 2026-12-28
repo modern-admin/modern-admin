@@ -38,7 +38,6 @@ case "${1:-start}" in
     configure_demo
     "${compose[@]}" up -d --wait --wait-timeout 60
     bun run db:migrate
-    bun run db:generate
     bun run --filter @modern-admin/web build:standalone
     scripts/dev.sh start all
     for url in http://localhost:3001/health http://localhost:5173/ http://localhost:38467/health; do

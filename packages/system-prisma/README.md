@@ -17,6 +17,9 @@ bun add @modern-admin/system-prisma
 
 ## Documentation
 
+For Prisma 8, pass the client returned by `prisma8Client(db)` from the
+`@modern-admin/adapter-prisma/prisma8` entry point to `setupPrismaSystem`.
+
 Setup guides, architecture, and usage examples live in the
 [Modern Admin README](https://github.com/modern-admin/modern-admin#readme).
 

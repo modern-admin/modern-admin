@@ -1,6 +1,6 @@
 import { Database, type SQLQueryBindings } from 'bun:sqlite'
 import { describe, expect, test } from 'bun:test'
-import type { Sql } from '@prisma/client/runtime/client'
+import type { Sql } from 'sql-template-tag'
 import { Filter, type TimeSeriesQuery } from '@modern-admin/core'
 import { PrismaResource } from '../src/resource.js'
 import { userModel } from './_helpers/dmmf.js'

@@ -1,4 +1,4 @@
-import { join, raw, sqltag as sql, type Sql } from '@prisma/client/runtime/client'
+import sql, { join, raw, type Sql } from 'sql-template-tag'
 import {
   groupedTimeSeriesSql,
   rollupRow,

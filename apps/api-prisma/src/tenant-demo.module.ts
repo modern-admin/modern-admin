@@ -16,7 +16,7 @@ import { ModernAdminRealtimeModule } from '@modern-admin/realtime'
 import { historyPlugin } from '@modern-admin/feature-history'
 import { buildPrismaSource } from './admin-sources.js'
 import { resolveCurrentAdmin } from './auth.js'
-import { prisma } from './db.js'
+import { db, prisma } from './db.js'
 
 const realtime = new InMemoryRealtimeBus()
 const system = setupPrismaSystem(prisma)
@@ -26,24 +26,23 @@ const TENANT_VIEWER_ROLE_ID = '01a289d8-2056-74c1-a4ce-0dabbbb74dc5'
 
 const tenancy: TenantOptions = {
   async list(admin) {
-    const memberships = await prisma.demoMembership.findMany({
-      where: { userId: admin.id, active: true, organization: { active: true } },
-      select: { organization: { select: { id: true, name: true } } },
-      orderBy: { organization: { name: 'asc' } },
-    })
-    return memberships.map(({ organization }) => organization)
+    return db.orm.public.DemoOrganization.where({ active: true })
+      .where((organization) => organization.memberships.some({ userId: admin.id, active: true }))
+      .select('id', 'name')
+      .orderBy((organization) => organization.name.asc())
+      .all()
   },
   async resolve(admin, requestedId) {
     if (admin.apiKey != null) return null
-    const memberships = await prisma.demoMembership.findMany({
-      where: {
-        userId: admin.id,
-        active: true,
-        organization: { active: true },
-        ...(requestedId === undefined ? {} : { organizationId: requestedId }),
-      },
-      take: 2,
+    const memberships = await db.orm.public.DemoMembership.where({
+      userId: admin.id,
+      active: true,
+      ...(requestedId === undefined ? {} : { organizationId: requestedId }),
     })
+      .where((membership) => membership.organization.some({ active: true }))
+      .select('organizationId', 'role', 'updatedAt')
+      .limit(2)
+      .all()
     const membership = memberships.length === 1 ? memberships[0] : undefined
     return membership
       ? {
