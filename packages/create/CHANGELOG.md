@@ -1,5 +1,22 @@
 # @modern-admin/create
 
+## 0.18.0
+
+### Minor Changes
+
+- [#201](https://github.com/modern-admin/modern-admin/pull/201) [`5f9e311`](https://github.com/modern-admin/modern-admin/commit/5f9e311fed7987baa7f68a461ba28fbaa3e3ac22) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Add support for Prisma 8 PostgreSQL contracts in the resource adapter and system stores. Scaffold new services with Prisma 8 migrations and connect Better Auth directly to the shared PostgreSQL pool.
+
+### Patch Changes
+
+- [#199](https://github.com/modern-admin/modern-admin/pull/199) [`6868a18`](https://github.com/modern-admin/modern-admin/commit/6868a18dcfd103f29977cdcc5ab526976c6e87a2) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Update NestJS, Better Auth, BullMQ, the AI SDK, A2UI, Radix UI, TanStack, and Vite
+  to newer stable releases. Keep previously supported peer versions and add the
+  new versions to the supported ranges. Refresh the corresponding scaffold dependencies.
+  
+  Keep the AI assistant panel open when reopened during its exit animation, and
+  restore keyboard focus to the launcher when the panel closes.
+- Updated dependencies [[`5f9e311`](https://github.com/modern-admin/modern-admin/commit/5f9e311fed7987baa7f68a461ba28fbaa3e3ac22)]:
+  - @modern-admin/system-prisma@0.18.0
+
 ## 0.17.2
 
 ### Patch Changes

@@ -1,5 +1,18 @@
 # @modern-admin/realtime
 
+## 0.18.0
+
+### Patch Changes
+
+- [#199](https://github.com/modern-admin/modern-admin/pull/199) [`6868a18`](https://github.com/modern-admin/modern-admin/commit/6868a18dcfd103f29977cdcc5ab526976c6e87a2) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Update NestJS, Better Auth, BullMQ, the AI SDK, A2UI, Radix UI, TanStack, and Vite
+  to newer stable releases. Keep previously supported peer versions and add the
+  new versions to the supported ranges. Refresh the corresponding scaffold dependencies.
+  
+  Keep the AI assistant panel open when reopened during its exit animation, and
+  restore keyboard focus to the launcher when the panel closes.
+- Updated dependencies [[`6868a18`](https://github.com/modern-admin/modern-admin/commit/6868a18dcfd103f29977cdcc5ab526976c6e87a2)]:
+  - @modern-admin/nest@0.18.0
+
 ## 0.17.2
 
 ### Patch Changes
