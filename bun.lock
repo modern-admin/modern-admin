@@ -359,7 +359,7 @@
     },
     "packages/graphql": {
       "name": "@modern-admin/graphql",
-      "version": "0.18.1",
+      "version": "0.18.3",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "busboy": "1.6.0",
