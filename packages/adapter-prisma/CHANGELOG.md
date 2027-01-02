@@ -1,5 +1,11 @@
 # @modern-admin/adapter-prisma
 
+## 0.18.2
+
+### Patch Changes
+
+- [#205](https://github.com/modern-admin/modern-admin/pull/205) [`7d086fc`](https://github.com/modern-admin/modern-admin/commit/7d086fcb24aa4bb50a09bb74e43532e98a888a81) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Allow Prisma 8 read-only queries to end with a SQL line comment without hiding the closing parenthesis of the generated query.
+
 ## 0.18.0
 
 ### Minor Changes

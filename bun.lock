@@ -149,7 +149,7 @@
     },
     "packages/adapter-prisma": {
       "name": "@modern-admin/adapter-prisma",
-      "version": "0.18.0",
+      "version": "0.18.2",
       "dependencies": {
         "@modern-admin/core": "workspace:^",
         "sql-template-tag": "5.2.1",
