@@ -1,5 +1,19 @@
 # @modern-admin/feature-json-by-key
 
+## 0.18.1
+
+### Patch Changes
+
+- Updated dependencies [[`1f075e1`](https://github.com/modern-admin/modern-admin/commit/1f075e12eb0e673377d2aad234cd182da49c3bc4)]:
+  - @modern-admin/feature-upload@0.18.1
+
+## 0.18.0
+
+### Patch Changes
+
+- Updated dependencies [[`6868a18`](https://github.com/modern-admin/modern-admin/commit/6868a18dcfd103f29977cdcc5ab526976c6e87a2)]:
+  - @modern-admin/feature-upload@0.18.0
+
 ## 0.17.2
 
 ### Patch Changes

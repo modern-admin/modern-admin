@@ -1,5 +1,25 @@
 # @modern-admin/queue
 
+## 0.18.1
+
+### Patch Changes
+
+- [#202](https://github.com/modern-admin/modern-admin/pull/202) [`1f075e1`](https://github.com/modern-admin/modern-admin/commit/1f075e12eb0e673377d2aad234cd182da49c3bc4) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Update the service template to Prisma CLI 8.0.2 and NestJS 12.8.0. Add support for
+  GraphQL 17.2, BullMQ 6.9.13, AI SDK 7.1.23 and AWS SDK for S3 3.1200.0 while
+  keeping previously supported peer versions. Refresh the form, editor, icon,
+  Markdown, HTML sanitization and JOSE dependencies.
+
+## 0.18.0
+
+### Patch Changes
+
+- [#199](https://github.com/modern-admin/modern-admin/pull/199) [`6868a18`](https://github.com/modern-admin/modern-admin/commit/6868a18dcfd103f29977cdcc5ab526976c6e87a2) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Update NestJS, Better Auth, BullMQ, the AI SDK, A2UI, Radix UI, TanStack, and Vite
+  to newer stable releases. Keep previously supported peer versions and add the
+  new versions to the supported ranges. Refresh the corresponding scaffold dependencies.
+  
+  Keep the AI assistant panel open when reopened during its exit animation, and
+  restore keyboard focus to the launcher when the panel closes.
+
 ## 0.17.2
 
 ### Patch Changes

@@ -3,8 +3,9 @@ node_modules/
 .env
 .env.local
 
-# Prisma generated client lives next to the schema
+# Emitted Prisma contract
 src/generated/
+/prisma8/migrations/app/refs/db.json
 
 # Migrations stay tracked, but the dev seeds local artefacts
 prisma/dev.db

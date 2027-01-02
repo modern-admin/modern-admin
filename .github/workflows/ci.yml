@@ -2,7 +2,7 @@
 #
 # Runs for pull requests and integration pushes targeting develop/main:
 #
-#   check — install → prisma generate → typecheck → lint → format:check → unit tests.
+#   check — install → emit the Prisma contract → typecheck → lint → format:check → unit tests.
 #           Unit tests are hermetic (Redis is faked, no Postgres needed),
 #           so no services are provisioned for this job.
 #
@@ -82,10 +82,7 @@ jobs:
           !startsWith(github.head_ref, 'changeset-release/')
         run: bun changeset status --since origin/develop
 
-      # The generated Prisma client is gitignored; typecheck needs it.
-      # `prisma generate` never connects, so a dummy DATABASE_URL suffices
-      # (prisma.config.ts resolves it eagerly via env()).
-      - name: Generate Prisma client
+      - name: Emit Prisma contract
         run: bun run --filter @modern-admin/app-api-prisma prisma:generate
         env:
           DATABASE_URL: postgresql://localhost/ci
@@ -169,11 +166,11 @@ jobs:
         env:
           MODERN_ADMIN_DRIZZLE_TEST_URL: postgresql://admin:admin@postgres:5432/modern_admin
 
-      - name: Generate Prisma client
-        run: bun run --filter @modern-admin/app-api-prisma prisma:generate
-
       - name: Deploy Prisma migrations
         run: bun run --filter @modern-admin/app-api-prisma prisma:deploy
+
+      - name: Verify the Prisma contract
+        run: bun run --cwd apps/api-prisma prisma:verify
 
       - name: Test Prisma adapter against PostgreSQL
         run: bun test apps/api-prisma/test/lifecycle-postgres.test.ts
@@ -245,11 +242,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Generate Prisma client
-        run: bun run --filter @modern-admin/app-api-prisma prisma:generate
-
       - name: Deploy Prisma migrations
         run: bun run --filter @modern-admin/app-api-prisma prisma:deploy
+
+      - name: Verify the Prisma contract
+        run: bun run --cwd apps/api-prisma prisma:verify
 
       - name: Build web standalone shell
         run: bun run --filter @modern-admin/web build:standalone

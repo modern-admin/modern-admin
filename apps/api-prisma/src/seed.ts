@@ -1,4 +1,4 @@
-import { prisma } from './db.js'
+import { closeDatabase } from './db.js'
 import { seedDemo } from './seed-demo.js'
 import { seedDemoDashboard } from './seed-demo-dashboard.js'
 
@@ -7,5 +7,5 @@ try {
   await seedDemoDashboard()
   console.log('Demo records, probe samples and dashboard are ready.')
 } finally {
-  await prisma.$disconnect()
+  await closeDatabase()
 }

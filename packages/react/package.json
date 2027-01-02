@@ -1,6 +1,6 @@
 {
   "name": "@modern-admin/react",
-  "version": "0.17.2",
+  "version": "0.18.1",
   "description": "React 19 frontend layer for Modern Admin — translation boundary, routing, hooks.",
   "homepage": "https://github.com/modern-admin/modern-admin/tree/main/packages/react#readme",
   "keywords": [
@@ -54,18 +54,18 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@a2ui/react": "0.17.1",
-    "@a2ui/web_core": "0.18.0",
-    "@hookform/resolvers": "7.0.24",
+    "@a2ui/react": "0.17.3",
+    "@a2ui/web_core": "0.19.1",
+    "@hookform/resolvers": "7.1.2",
     "@modern-admin/core": "workspace:^",
     "@modern-admin/documents": "workspace:*",
     "@modern-admin/i18n": "workspace:^",
     "@modern-admin/ui": "workspace:^",
-    "@tanstack/react-query": "5.108.9",
-    "@tanstack/react-router": "1.171.0",
-    "@tanstack/react-table": "9.3.3",
-    "lucide-react": "1.94.0",
-    "react-hook-form": "7.94.0",
+    "@tanstack/react-query": "5.109.0",
+    "@tanstack/react-router": "1.172.1",
+    "@tanstack/react-table": "9.3.8",
+    "lucide-react": "1.98.0",
+    "react-hook-form": "7.95.0",
     "socket.io-client": "4.8.4",
     "zod": "4.6.7"
   },

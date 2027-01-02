@@ -3,26 +3,8 @@
 // Points at the SAME Postgres database your main backend already owns.
 // The admin app reads/writes its own `ma_*` namespace plus whatever
 // application tables you expose as `@AdminResource`. Add your real
-// models below the system fragment — typically you'd `prisma db pull`
-// them from your live database, then keep this file as the source of
-// truth shared by both backends (via a shared workspace package).
-//
-// Prisma 7 specifics:
-//   - `provider = "prisma-client"` (the new ESM client; the old
-//     `prisma-client-js` is deprecated).
-//   - `output` is required and project-local — generated client lands
-//     in `src/generated/prisma/`. Add that path to `.gitignore`.
-//   - The datasource has no `url` line — the connection string is
-//     supplied to CLI commands via `prisma.config.ts` and at runtime
-//     via the `@prisma/adapter-pg` driver adapter in `src/db.ts`.
-//     Both read `DATABASE_URL` from the environment.
-//   - `@default(uuid(7))` produces UUID v7 (time-ordered) ids — the
-//     project's identifier policy.
-
-generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
-}
+// models below the system fragment. Prisma 8 reads this schema as its
+// contract through prisma.config.ts.
 
 datasource db {
   provider = "postgresql"
@@ -30,8 +12,7 @@ datasource db {
 
 // ─── Application models ──────────────────────────────────────────────────
 //
-// Add your business models here, or `prisma db pull` from your main
-// database to mirror its schema. Expose any model to the admin panel by
+// Add your business models here to mirror your main database. Expose a model by
 // creating a `src/resources/<name>.resource.ts` file modelled on the
 // pattern in the README and importing the resulting `…AdminModule` in
 // `src/admin.module.ts`.

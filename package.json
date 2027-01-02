@@ -37,6 +37,7 @@
     "db:migrate": "bun run --cwd apps/api-prisma prisma:deploy",
     "db:status": "bun run --cwd apps/api-prisma prisma:status",
     "db:generate": "bun run --cwd apps/api-prisma prisma:generate",
+    "db:sign": "bun run --cwd apps/api-prisma prisma:sign",
     "db:seed": "bun run --cwd apps/api-prisma db:seed",
     "docker:up": "docker compose up -d",
     "docker:down": "docker compose down",
@@ -50,7 +51,7 @@
     "@jridgewell/sourcemap-codec": "1.6.0",
     "@types/bun": "1.5.0",
     "@typescript/typescript6": "npm:typescript@6.0.3",
-    "oxlint": "1.98.0",
+    "oxlint": "1.100.0",
     "prettier": "3.10.3",
     "typescript": "7.1.2"
   },
@@ -58,7 +59,7 @@
     "bun": ">=1.4.0"
   },
   "overrides": {
-    "prosemirror-model": "1.25.13"
+    "prosemirror-model": "1.26.0"
   },
   "patchedDependencies": {
     "unplugin-dts@1.1.2": "patches/unplugin-dts@1.1.2.patch"

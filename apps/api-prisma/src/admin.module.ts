@@ -1,10 +1,8 @@
-// Reference wiring of @modern-admin/nest with a real Prisma 7 + Postgres
-// host database.
+// Reference wiring of @modern-admin/nest with Prisma 8 and PostgreSQL.
 //
 // Highlights:
 //
-//   - The Prisma adapter is bound to the *same* PrismaClient that powers
-//     Better Auth — one connection pool, one migration history.
+//   - Prisma and Better Auth share one PostgreSQL connection pool.
 //   - `setupPrismaSystem(prisma)` builds the system stores (action log,
 //     webhooks, config, history, AI tasks, cache fallback) on top of the
 //     `Ma*` tables included in `prisma/schema.prisma`. These stores back
@@ -58,7 +56,7 @@ import {
   TagsAdminModule,
 } from '@modern-admin/app-shared'
 import { Redis } from 'ioredis'
-import { prisma } from './db.js'
+import { prisma, readOnlyQuery } from './db.js'
 import { resolveCurrentAdmin } from './auth.js'
 import { DemoProbesModule, demoDashboardEnabled } from './demo-probes.module.js'
 // Side-effect import: registers Prisma resources with the shared admin
@@ -178,29 +176,7 @@ const apiKeyService = buildApiKeyService(authProvider)
       logStore: system.logStore,
       webhookStore: system.webhookStore,
       telemetry: reportModernAdminTelemetry,
-      // Execute AI assistant SQL queries inside a PostgreSQL READ ONLY
-      // transaction that is always rolled back — two layers of defence:
-      //   1. SET TRANSACTION READ ONLY — PostgreSQL physically blocks any
-      //      write operation (INSERT/UPDATE/DELETE/DDL) at the engine level.
-      //   2. Explicit ROLLBACK (via sentinel throw) — the transaction is
-      //      never committed, so even exotic side-effects (triggers, deferred
-      //      constraints, pg_notify calls) are discarded.
-      aiAssistant: buildAiAssistantConfig({
-        rawQuery: (sql) => {
-          const rollback = Symbol('rollback')
-          let rows: unknown[] = []
-          return prisma
-            .$transaction(async (tx) => {
-              await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY')
-              rows = (await tx.$queryRawUnsafe(sql)) as unknown[]
-              throw rollback // forces Prisma to issue ROLLBACK
-            })
-            .catch((err) => {
-              if (err === rollback) return rows // expected sentinel — return data
-              throw err // real error — re-throw
-            })
-        },
-      }),
+      aiAssistant: buildAiAssistantConfig({ rawQuery: readOnlyQuery }),
       mediaGeneration: {
         provider: new ApiStockMediaGenerationProvider(),
         ...(process.env.API_STOCK_KEY ? { apiKey: process.env.API_STOCK_KEY } : {}),

@@ -1,45 +1,31 @@
-/**
- * Prisma 7 client + DMMF for {{name}}.
- *
- * The same client backs:
- *   - Modern Admin's resource adapter (`@modern-admin/adapter-prisma`)
- *   - Better Auth's storage (`@modern-admin/auth-better-auth`)
- *   - The system-table stores (`@modern-admin/system-prisma`)
- *
- * Reuse this module — don't create a second PrismaClient elsewhere or
- * you'll multiply connection pools.
- *
- * Prisma 7 specifics:
- *   - The generated client lives at `./generated/prisma/client` (set
- *     via `output` in `prisma/schema.prisma`).
- *   - Postgres connectivity goes through the `@prisma/adapter-pg`
- *     driver adapter — `DATABASE_URL` is read here, not in the schema.
- *   - DMMF is no longer re-exported from the client. We compute it at
- *     boot by feeding the raw schema text through `getDMMF` from
- *     `@prisma/internals`. `@modern-admin/adapter-prisma` then reads
- *     model definitions, fields, and relations off the result.
- */
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
-import { dirname, join } from 'node:path'
-import { PrismaPg } from '@prisma/adapter-pg'
-import internals from '@prisma/internals'
-import type { DMMF } from '@prisma/client/runtime/client'
-import { PrismaClient } from './generated/prisma/client.js'
+import { prisma8Client } from '@modern-admin/adapter-prisma/prisma8'
+import postgres from '@prisma/orm-postgres/runtime'
+import { contractFromJson } from '@prisma/orm-postgres/static'
+import { defaults, Pool, types } from 'pg'
+import contractJson from './generated/prisma/contract.json' with { type: 'json' }
+import type { Contract } from './generated/prisma/contract.d.js'
 
-const here = dirname(fileURLToPath(import.meta.url))
-const schemaPath = join(here, '..', 'prisma', 'schema.prisma')
-const schema = readFileSync(schemaPath, 'utf8')
-
-export const dmmf: DMMF.Document = await internals.getDMMF({ datamodel: schema })
-
-const adapter = new PrismaPg({
+// Match Prisma's UTC encoding for the timestamps Better Auth accesses directly.
+defaults.parseInputDatesAsUTC = true
+const parseTimestamp = types.getTypeParser(types.builtins.TIMESTAMPTZ)
+export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
+  types: {
+    getTypeParser(oid, format) {
+      if (oid === types.builtins.TIMESTAMP && format !== 'binary') {
+        return (value: string) => parseTimestamp(value.endsWith('infinity') ? value : `${value}+00`)
+      }
+      return types.getTypeParser(oid, format)
+    },
+  },
 })
+export const db = postgres({ contract: contractFromJson<Contract>(contractJson), pg: pool })
+export const { client: prisma, dmmf } = prisma8Client(db, { rawAnalytics: true })
 
-export const prisma = new PrismaClient({
-  adapter,
-  log: process.env.PRISMA_LOG === '1' ? ['query', 'warn', 'error'] : ['warn', 'error'],
-})
-
-export type AppPrismaClient = typeof prisma
+export async function closeDatabase(): Promise<void> {
+  try {
+    await db.close()
+  } finally {
+    await pool.end()
+  }
+}

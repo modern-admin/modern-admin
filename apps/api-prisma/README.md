@@ -1,15 +1,14 @@
 # `apps/api-prisma`
 
 Reference deployment of `@modern-admin/nest` against a real **PostgreSQL**
-database via **Prisma 7**. This is the canonical demo host — the
+database via **Prisma 8**. This is the canonical demo host — the
 Playwright e2e suite (`apps/e2e/`) drives every spec against it.
 
 ## What it shows
 
-- One `PrismaClient` shared between **Better Auth** (`prismaAdapter`),
-  the Modern Admin **Prisma adapter**, and the **system stores**
-  (`@modern-admin/system-prisma`). Single connection pool, single
-  migration history.
+- Prisma 8 serves the Modern Admin resource adapter and system stores.
+  Better Auth uses its PostgreSQL adapter on the same connection pool and
+  retains the existing auth tables and JSONB API-key fields.
 - The `Ma*` system tables (`ma_log`, `ma_webhook`, `ma_config`, …) live
   in the host's own `schema.prisma`, prefixed with `ma_*` and `@@map`'d
   to lower-case names. Drop them in next to your business models — no
@@ -45,7 +44,6 @@ From the repository root, copy `apps/api-prisma/.env.example` to
 bun install
 bun run docker:up
 bun run db:migrate
-bun run db:generate
 bun run dev:start
 ```
 
@@ -93,53 +91,45 @@ dashboard metric without a breakdown.
 
 ### Database migrations
 
-`bun run db:migrate` applies pending migrations from
-`apps/api-prisma/prisma/migrations`. Use `bun run db:status` to check the
-history and `bun run db:generate` to regenerate the client after schema
-changes. To author a migration against a development database, run
-`bun run --cwd apps/api-prisma prisma:migrate --name describe_change`.
-CI applies the checked-in migrations to a fresh PostgreSQL database.
+`bun run db:migrate` emits the current contract and applies the migration
+graph in `apps/api-prisma/prisma8/migrations`. Use `bun run db:status` to
+inspect the migration path. After editing `prisma/schema.prisma`, plan a
+migration with `bun run --cwd apps/api-prisma prisma:migrate --name describe_change`.
+Review the resulting migration package before applying it with `bun run db:migrate`.
 
-#### Adopt migration history for an existing demo database
+#### Adopt a database created with Prisma 7
 
-Prisma reports `P3005` when the database has tables and lacks migration
-history. If you previously initialized the demo with `prisma db push`,
-compare its schema with the matching checkpoint below. Run the commands from the
-repository root with the demo database configured in `.env`.
+Use the previous release to apply any pending SQL migrations through
+`20261218000300_demo_record_lifecycle`. If the organization indexes have yet to
+be converted, run the final archived SQL migration using a PostgreSQL connection
+URI in `POSTGRES_URL`. It converts three uniqueness constraints to standalone
+indexes and restores the foreign key in the same transaction.
 
 ```bash
-checkpoint=$(mktemp --suffix=.prisma)
-git show 6b8a9fc:apps/api-prisma/prisma/schema.prisma > "$checkpoint"
-bun run --cwd apps/api-prisma prisma migrate diff \
-  --from-config-datasource --to-schema "$checkpoint" --exit-code
-unlink "$checkpoint"
+psql "$POSTGRES_URL" -v ON_ERROR_STOP=1 \
+  -f apps/api-prisma/prisma/migrations/20261228000000_prisma_8_unique_indexes/migration.sql
 ```
 
-If the diff is empty, record the baseline and apply the remaining migrations.
+With `DATABASE_URL` pointing at the database, sign the baseline and verify the
+result:
 
 ```bash
-bun run --cwd apps/api-prisma prisma migrate resolve --applied 0_baseline
-bun run db:migrate
 bun run db:generate
+bun run db:sign
+bun run db:migrate
+bun run --cwd apps/api-prisma prisma:verify
 ```
 
-If the database already includes the rollup tables from PR #177, repeat the
-schema comparison with `0c3c16e` in place of `6b8a9fc`. On an empty diff,
-record both `0_baseline` and `20261214000000_analytics_rollups` as applied,
-then run `bun run db:migrate` and `bun run db:generate`. If neither
-checkpoint matches, rerun the comparison with `--script` to see the SQL.
-For example, older demo databases can be missing indexes on
-`ma_apikey.key`, `ma_session.userId`, and `ma_verification.identifier`.
-Check that the diff contains only the expected index additions from the
-baseline migration, apply those statements, and repeat the comparison
-before marking the baseline as applied. See [Prisma's baselining guide](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/baselining).
+`db:sign` verifies the live schema before recording the contract signature.
+Once signed, Prisma 8 recognizes the baseline and skips its table creation
+operations. See [Prisma's PostgreSQL upgrade guide](https://www.prisma.io/docs/guides/upgrade-prisma-orm/postgresql).
 
 ## Where things live
 
 | Concern                  | File / module                                        |
 | ------------------------ | ---------------------------------------------------- |
-| PrismaClient singleton   | `src/db.ts`                                          |
-| Better Auth config       | `src/auth.ts` (`prismaAdapter` + `apiKey` plugin)    |
+| Prisma 8 runtime         | `src/db.ts`                                          |
+| Better Auth config       | `src/auth.ts` (PostgreSQL pool and `apiKey` plugin)  |
 | Modern Admin wiring      | `src/admin.module.ts` (`setupPrismaSystem`, plugins) |
 | Nest bootstrap           | `src/main.ts` (mounts Better Auth at `/api/auth`)    |
 | Schema (Auth + Ma + biz) | `prisma/schema.prisma`                               |

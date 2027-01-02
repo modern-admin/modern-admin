@@ -1,5 +1,17 @@
 # @modern-admin/adapter-prisma
 
+## 0.18.2
+
+### Patch Changes
+
+- [#205](https://github.com/modern-admin/modern-admin/pull/205) [`7d086fc`](https://github.com/modern-admin/modern-admin/commit/7d086fcb24aa4bb50a09bb74e43532e98a888a81) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Allow Prisma 8 read-only queries to end with a SQL line comment without hiding the closing parenthesis of the generated query.
+
+## 0.18.0
+
+### Minor Changes
+
+- [#201](https://github.com/modern-admin/modern-admin/pull/201) [`5f9e311`](https://github.com/modern-admin/modern-admin/commit/5f9e311fed7987baa7f68a461ba28fbaa3e3ac22) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Add support for Prisma 8 PostgreSQL contracts in the resource adapter and system stores. Scaffold new services with Prisma 8 migrations and connect Better Auth directly to the shared PostgreSQL pool.
+
 ## 0.17.2
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @modern-admin/system-prisma
 
+## 0.18.0
+
+### Patch Changes
+
+- [#201](https://github.com/modern-admin/modern-admin/pull/201) [`5f9e311`](https://github.com/modern-admin/modern-admin/commit/5f9e311fed7987baa7f68a461ba28fbaa3e3ac22) Thanks [@SergiyIva](https://github.com/SergiyIva)! - Add support for Prisma 8 PostgreSQL contracts in the resource adapter and system stores. Scaffold new services with Prisma 8 migrations and connect Better Auth directly to the shared PostgreSQL pool.
+
 ## 0.17.2
 
 ### Patch Changes
