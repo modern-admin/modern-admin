@@ -56,7 +56,7 @@
   "dependencies": {
     "@a2ui/react": "0.17.3",
     "@a2ui/web_core": "0.19.1",
-    "@hookform/resolvers": "7.0.37",
+    "@hookform/resolvers": "7.1.2",
     "@modern-admin/core": "workspace:^",
     "@modern-admin/documents": "workspace:*",
     "@modern-admin/i18n": "workspace:^",
@@ -64,8 +64,8 @@
     "@tanstack/react-query": "5.109.0",
     "@tanstack/react-router": "1.172.1",
     "@tanstack/react-table": "9.3.8",
-    "lucide-react": "1.96.0",
-    "react-hook-form": "7.94.0",
+    "lucide-react": "1.98.0",
+    "react-hook-form": "7.95.0",
     "socket.io-client": "4.8.4",
     "zod": "4.6.7"
   },

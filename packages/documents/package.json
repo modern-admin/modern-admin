@@ -48,7 +48,7 @@
   },
   "dependencies": {
     "@modern-admin/core": "workspace:*",
-    "marked": "18.4.4"
+    "marked": "18.4.5"
   },
   "devDependencies": {
     "@modern-admin/tsconfig": "workspace:*",
