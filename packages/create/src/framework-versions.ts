@@ -15,7 +15,7 @@ export const frameworkVersions = {
   '@modern-admin/feature-media-generation': '0.17.2',
   '@modern-admin/feature-password': '0.17.2',
   '@modern-admin/feature-upload': '0.18.1',
-  '@modern-admin/graphql': '0.18.1',
+  '@modern-admin/graphql': '0.18.3',
   '@modern-admin/i18n': '0.17.2',
   '@modern-admin/license': '0.18.1',
   '@modern-admin/nest': '0.18.1',
