@@ -1,5 +1,13 @@
 # @modern-admin/web
 
+## 0.18.1
+
+### Patch Changes
+
+- Updated dependencies [[`1f075e1`](https://github.com/modern-admin/modern-admin/commit/1f075e12eb0e673377d2aad234cd182da49c3bc4)]:
+  - @modern-admin/react@0.18.1
+  - @modern-admin/ui@0.18.1
+
 ## 0.18.0
 
 ### Patch Changes
