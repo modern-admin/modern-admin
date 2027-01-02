@@ -495,7 +495,8 @@ export function prisma8Client(
   const queryRaw = async (runtime: Runtime, statement: Sql) => {
     const statementParts = [...statement.strings]
     statementParts[0] = `SELECT to_jsonb(row) AS data FROM (${statementParts[0]}`
-    statementParts[statementParts.length - 1] += ') AS row'
+    // Keep the closing parenthesis outside any trailing SQL line comment.
+    statementParts[statementParts.length - 1] += '\n) AS row'
     const values = statement.values.map((value: unknown) =>
       value instanceof Date ? param(value, { codecId: 'pg/timestamptz-date@1' }) : value,
     )
