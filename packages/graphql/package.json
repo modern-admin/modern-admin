@@ -57,17 +57,17 @@
   },
   "devDependencies": {
     "@modern-admin/tsconfig": "workspace:*",
-    "@nestjs/common": "12.7.6",
-    "@nestjs/core": "12.7.6",
+    "@nestjs/common": "12.8.0",
+    "@nestjs/core": "12.8.0",
     "@types/bun": "1.5.0",
     "@types/busboy": "1.5.5",
     "@types/ws": "8.18.2",
-    "graphql": "17.1.0",
+    "graphql": "17.2.0",
     "typescript": "7.1.2"
   },
   "peerDependencies": {
-    "@nestjs/common": "12.7.6 || 12.7.4 || 12.6.3",
-    "@nestjs/core": "12.7.6 || 12.7.3 || 12.6.3",
-    "graphql": "17.1.0"
+    "@nestjs/common": "12.8.0 || 12.7.6 || 12.7.4 || 12.6.3",
+    "@nestjs/core": "12.8.0 || 12.7.6 || 12.7.3 || 12.6.3",
+    "graphql": "17.2.0 || 17.1.0"
   }
 }
