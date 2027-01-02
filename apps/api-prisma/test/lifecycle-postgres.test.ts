@@ -43,7 +43,7 @@ async function fixture() {
   )
   const sql = new SQL(url!)
   const db = postgres({ contract, url: url!, verifyContractSignature: false })
-  const { client, dmmf } = prisma8Client(db)
+  const { client, dmmf, readOnlyQuery } = prisma8Client(db)
   const model = dmmf.datamodel.models.find((entry) => entry.name === 'Customer')!
   const dispose = async () => {
     try {
@@ -65,6 +65,7 @@ async function fixture() {
   }
   return {
     client,
+    readOnlyQuery,
     resource: new PrismaResource({ client, model }),
     labelField: 'name',
     input: (name: string) => ({ id: uuidv7(), name, email: uuidv7() + '@example.test' }),
@@ -76,6 +77,56 @@ async function fixture() {
 
 describe.skipIf(!url)('official Prisma adapter contract on PostgreSQL', () => {
   for (const check of adapterContractTests(fixture)) test(check.name, check.run)
+
+  test('preserves a trailing SQL line comment in a read-only query', async () => {
+    const { readOnlyQuery, dispose } = await fixture()
+    try {
+      expect(await readOnlyQuery('SELECT 1 AS n -- note')).toEqual([{ n: 1 }])
+    } finally {
+      await dispose()
+    }
+  })
+
+  test('exposes enum and list metadata and filters stored values from the emitted contract', async () => {
+    const db = postgres({ contract: contractFromJson(contractJson), url: url! })
+    try {
+      const { client, dmmf } = prisma8Client(db)
+      const { models, enums } = dmmf.datamodel
+      const resource = (name: string) =>
+        new PrismaResource({ client, model: models.find((model) => model.name === name)!, enums })
+      const customers = resource('Customer')
+      const products = resource('Product')
+      expect(customers.property('tier')?.availableValues()).toEqual(['free', 'pro', 'enterprise'])
+      expect(products.property('gallery')?.isArray()).toBe(true)
+
+      await client.$transaction(async (tx) => {
+        const id = uuidv7()
+        await tx.customer.create({
+          data: { id, email: id + '@example.test', name: 'Test', tier: 'pro' },
+        })
+        expect(await tx.customer.findFirst({ where: { id, tier: 'pro' } })).toMatchObject({
+          tier: 'pro',
+        })
+        expect(await tx.customer.count({ where: { id, tier: 'free' } })).toBe(0)
+
+        const where = { id: uuidv7() }
+        const gallery = ['first', 'second']
+        await tx.product.create({ data: { ...where, name: 'Test', gallery } })
+        expect(await tx.product.findUnique({ where })).toMatchObject({ gallery })
+        const count = (filter: object) => tx.product.count({ where: { ...where, gallery: filter } })
+        expect(await count({ has: 'first' })).toBe(1)
+        expect(await count({ hasSome: ['second', 'absent'] })).toBe(1)
+        expect(await count({ hasEvery: ['second', 'absent'] })).toBe(0)
+        expect(await count({ isEmpty: true })).toBe(0)
+        await tx.product.update({ where, data: { gallery: [] } })
+        expect(await count({ isEmpty: true })).toBe(1)
+        await tx.product.delete({ where })
+        await tx.customer.delete({ where: { id } })
+      })
+    } finally {
+      await db.close()
+    }
+  })
 
   test('supports text operations on native PostgreSQL UUID columns', async () => {
     const { client, resource, input, dispose } = await fixture()
