@@ -2,7 +2,7 @@
 // Framework packages can have different release versions; do not edit by hand.
 export const frameworkVersions = {
   '@modern-admin/adapter-drizzle': '0.17.2',
-  '@modern-admin/adapter-prisma': '0.18.0',
+  '@modern-admin/adapter-prisma': '0.18.2',
   '@modern-admin/api-stock': '0.17.2',
   '@modern-admin/auth-better-auth': '0.18.0',
   '@modern-admin/cache-redis': '0.17.2',
